@@ -67,7 +67,7 @@ export async function detectChallenge(page: Page): Promise<ChallengeKind | null>
       return { interstitial, denied, unsolved };
     })
     .catch(() => null);
-  if (probe === null) return null;
+  if (probe === null || typeof probe !== "object") return null;
   if (probe.interstitial) return "interstitial";
   if (probe.denied) return "denied";
   if (probe.unsolved === 0) return null;

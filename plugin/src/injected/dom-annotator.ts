@@ -83,8 +83,9 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     }
     const placeholder = el.getAttribute("placeholder");
     if (placeholder) return placeholder.trim();
-    const value = isSensitive(el) ? undefined : el.value;
-    if (value !== undefined && value !== "") return value.trim();
+    // Page scripts can redefine \`value\` (numbers, objects), so coerce first.
+    const value = isSensitive(el) || el.value === undefined || el.value === null ? "" : String(el.value);
+    if (value !== "") return value.trim();
     const title = el.getAttribute("title");
     if (title) return title.trim();
     const href = el.getAttribute("href");

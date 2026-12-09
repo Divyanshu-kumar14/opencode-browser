@@ -12,6 +12,12 @@ export const HUD_TAG = "opencode-agent-hud";
 /** Attribute the injected SoM annotator tags indexed nodes with. */
 export const SOM_ATTRIBUTE = "data-opencode-id";
 
+/**
+ * Autocomplete tokens whose values never reach the agent (card number, card
+ * code, one-time code), besides every type=password input.
+ */
+export const SENSITIVE_AUTOCOMPLETE: readonly string[] = ["cc-number", "cc-csc", "one-time-code"];
+
 /** CSS selector for an indexed element id. */
 export function somSelector(elementId: number): string {
   return `[${SOM_ATTRIBUTE}="${elementId}"]`;

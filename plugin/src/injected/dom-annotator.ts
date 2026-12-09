@@ -10,7 +10,7 @@
  * efficiency, and tags DOM nodes with SOM_ATTRIBUTE (`data-opencode-id`) for fast lookup.
  */
 
-import { HUD_TAG, IMPLICIT_ROLE_BY_TAG, PAGE_GLOBALS, SOM_ATTRIBUTE } from "../core/som.ts";
+import { HUD_TAG, IMPLICIT_ROLE_BY_TAG, PAGE_GLOBALS, SENSITIVE_AUTOCOMPLETE, SOM_ATTRIBUTE } from "../core/som.ts";
 
 export function makeDomAnnotatorScript(maxElements = 100): string {
   const script = `
@@ -36,7 +36,7 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
 
   // Fields whose value must never leave the page: passwords, card numbers,
   // card security codes, and one-time codes.
-  const SENSITIVE_AUTOCOMPLETE = ["cc-number", "cc-csc", "one-time-code"];
+  const SENSITIVE_AUTOCOMPLETE = ${JSON.stringify(SENSITIVE_AUTOCOMPLETE)};
   function isSensitive(el){
     if (!el || !el.getAttribute) return false;
     if (el.tagName === "INPUT" && String(el.type).toLowerCase() === "password") return true;

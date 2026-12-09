@@ -8,7 +8,7 @@
 
 import type { Page } from "playwright";
 import { InvalidInputError } from "./errors.ts";
-import { SOM_ATTRIBUTE } from "./som.ts";
+import { SENSITIVE_AUTOCOMPLETE, SOM_ATTRIBUTE } from "./som.ts";
 import { sanitizePageText } from "../utils/formatter.ts";
 
 const DEFAULT_COMPUTED_PROPS = [
@@ -51,7 +51,7 @@ export async function inspectElement(page: Page, input: InspectInput): Promise<I
 
   const info = await page.evaluate<
     InspectInfo | null,
-    { mode: string; target: string; extra: string[]; attribute: string }
+    { mode: string; target: string; extra: string[]; attribute: string; sensitive: string[] }
   >(
     (args) => {
       const g = globalThis as unknown as Record<string, any>;
@@ -104,9 +104,16 @@ export async function inspectElement(page: Page, input: InspectInput): Promise<I
       const local = el.getBoundingClientRect();
       const r = { x: local.x + offsetX, y: local.y + offsetY, width: local.width, height: local.height };
       const style = ownerWin.getComputedStyle(el);
+      // A secret field's value attribute can hold what was typed (React keeps
+      // it in sync); the element map hides those values, and so does inspect.
+      const autocomplete = String(el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
+      const secret =
+        (el.tagName === "INPUT" && String(el.type).toLowerCase() === "password") ||
+        autocomplete.some((token: string) => args.sensitive.includes(token));
       const attributes: Record<string, string> = {};
       for (const attr of el.getAttributeNames()) {
-        attributes[attr] = el.getAttribute(attr) ?? "";
+        const value = el.getAttribute(attr) ?? "";
+        attributes[attr] = secret && attr === "value" && value !== "" ? "[redacted]" : value;
       }
       const computed: Record<string, string> = {};
       for (const p of args.extra) {
@@ -132,7 +139,7 @@ export async function inspectElement(page: Page, input: InspectInput): Promise<I
         computed,
       };
     },
-    { mode, target, extra, attribute: SOM_ATTRIBUTE },
+    { mode, target, extra, attribute: SOM_ATTRIBUTE, sensitive: [...SENSITIVE_AUTOCOMPLETE] },
   );
 
   const lines: string[] = [];

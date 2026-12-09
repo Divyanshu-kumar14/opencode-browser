@@ -19,5 +19,5 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src", "legacy/src", "test", "legacy/test"]
+  "include": ["src", "test"]
 }

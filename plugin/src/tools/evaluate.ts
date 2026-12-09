@@ -30,7 +30,7 @@ export const description =
   "asked to approve each call. A screenshot is captured with the result and any new " +
   "console/network errors are returned.";
 
-/** Host permission action for browse_eval (same name as the legacy shim). */
+/** Host permission action for browse_eval. */
 export const PERMISSION = "browser_eval";
 
 export async function execute(

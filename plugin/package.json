@@ -12,8 +12,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "bun test --path-ignore-patterns 'legacy/**'",
-    "test:legacy": "bun test legacy"
+    "test": "bun test"
   },
   "dependencies": {
     "@opencode/plugin": "2.3.0",

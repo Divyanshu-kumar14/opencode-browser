@@ -1,8 +1,6 @@
 target/
 node_modules/
 dist/
-prebuilds/linux-x64/browserd
-bench/results/*.json
 *.log
 .DS_Store
 

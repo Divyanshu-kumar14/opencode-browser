@@ -197,7 +197,6 @@ idle, or after a safety timeout.
 | `plugin/src/core/viewport.ts` · `settle.ts` · `action-engine.ts` · `inspect.ts` | Viewport, settling, actions, element inspection |
 | `plugin/src/injected/` | In-page element annotator and HUD |
 | `plugin/test/` | Unit, property and real-Chromium tests |
-| `plugin/legacy/`, `daemon/` | Earlier Rust-daemon design, kept for reference and benchmarks |
 
 Terms used in the code are defined in [`GLOSSARY.md`](GLOSSARY.md).
 
@@ -293,25 +292,20 @@ The full threat model, including what is **not** protected, is in [`docs/securit
 cd plugin
 bun install
 bun run typecheck                          # tsc --noEmit
-bun run test                               # unit + real-Chromium e2e (legacy excluded)
+bun run test                               # unit + real-Chromium e2e
 OPENCODE_BROWSER_E2E=1 bun run test        # fail instead of skipping when Chromium cannot launch
-bun run test:legacy                        # the earlier daemon shim's tests
 ```
 
 Browser tests launch headless Chromium; set `OPENCODE_BROWSER_EXECUTABLE_PATH` if it is not
-detected. The Rust daemon has its own checks:
-`cargo test`, `cargo fmt --check` and `cargo clippy` with `--manifest-path daemon/Cargo.toml`.
+detected.
 
 **CI** runs on every push and pull request:
-- Rust checks;
 - the engine suite against real Chromium;
-- the legacy suite;
-- a package check that the tarball stays under 20 MB and its entry imports;
-- the daemon's fixture smoke test.
+- a package check that the tarball stays under 20 MB and its entry imports.
 
 **Packaging.** The published package contains `plugin/src` and this README, with
-`@opencode/plugin`, `playwright` and `zod` as dependencies. The daemon and legacy shim are not
-shipped.
+`@opencode/plugin`, `playwright` and `zod` as dependencies. The earlier Rust daemon design is kept
+at the git tag `rust-daemon-archive`.
 
 ## Troubleshooting
 

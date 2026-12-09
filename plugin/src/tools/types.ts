@@ -10,8 +10,6 @@ export interface ToolDeps {
    * only in tests that never exercise eval.
    */
   readonly permission?: Pick<PermissionDomain, "assert">;
-  /** Whether the plugin upgrades browse_eval's permission to a prompt. */
-  readonly evalPrompt?: boolean;
 }
 
 /** The per-call context the host passes to a tool executor. */

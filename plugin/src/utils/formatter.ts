@@ -67,11 +67,6 @@ export function formatElementMap(elements: readonly ElementLine[]): string {
   return lines.join("\n");
 }
 
-export interface TelemetrySection {
-  readonly events: readonly { readonly type: string; readonly text: string }[];
-  readonly cursor: number;
-}
-
 export function formatTelemetryDelta(events: readonly { readonly type: string; readonly text: string }[]): string {
   if (events.length === 0) return "Errors: none";
   const lines = events.map((e) => `  - [${sanitizePageText(e.type)}] ${sanitizePageText(e.text)}`);

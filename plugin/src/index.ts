@@ -71,7 +71,6 @@ export default Plugin.define({
     const deps = {
       session: new PlaywrightBrowserSession(sessionManager),
       permission: ctx.permission,
-      evalPrompt: config.evalPrompt,
     };
 
     // browse_eval runs arbitrary page JS: prompt even when no rule exists.

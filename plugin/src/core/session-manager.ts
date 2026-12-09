@@ -43,6 +43,9 @@ import { DEFAULT_SESSION, TabTracker } from "./tab-tracker.ts";
  */
 export const AUTODETECT_CDP_URL = "http://127.0.0.1:9222";
 
+/** Longest a single click, type or other element action may wait for its target. */
+export const ACTION_TIMEOUT_MS = 10_000;
+
 /**
  * True when a DevTools endpoint answers and advertises a browser websocket.
  * A closed port fails immediately; the timeout only guards a hung listener.
@@ -323,6 +326,10 @@ export class BrowserSessionManager {
           void this.presence.takeOver();
         });
       }
+      // Playwright's default action timeout is 30 s: a click on an element a
+      // banner covers would hang the turn that long. Navigation, waits and
+      // screenshots pass their own timeouts.
+      context.setDefaultTimeout(ACTION_TIMEOUT_MS);
       for (const script of this.pageScripts) await context.addInitScript(script);
       this.tabs.watch(context);
     } catch (error) {

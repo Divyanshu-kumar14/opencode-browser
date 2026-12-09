@@ -60,6 +60,16 @@ describe("network log", () => {
     expect(errors.map((e) => e.status ?? e.failure)).toEqual([404, "net::ERR_CONNECTION_REFUSED"]);
   });
 
+  test("URLs in console lines lose their query string", () => {
+    const log = new NetworkLog(100);
+    const page = fakePage();
+    log.attach(page as never);
+    page.emit("console", consoleMsg("log", "redirecting to https://app.test/cb?code=CONSOLESECRET now"));
+    const [line] = log.console(page as never, {});
+    expect(line!.text).toContain("https://app.test/cb");
+    expect(line!.text).not.toContain("CONSOLESECRET");
+  });
+
   test("console lines of every level are kept, sanitized and capped", () => {
     const log = new NetworkLog(100);
     const page = fakePage();

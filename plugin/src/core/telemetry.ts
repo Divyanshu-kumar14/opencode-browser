@@ -2,7 +2,8 @@
  * Passive DevTools telemetry.
  *
  * Attaches persistent listeners to every tracked Page and records, in a
- * bounded ring buffer:
+ * bounded ring buffer per tab (so a noisy tab, such as the user's own in an
+ * attached browser, never pushes out another tab's unread errors):
  *   - console  : error / warning messages (with source location)
  *   - pageerror: uncaught exceptions (message + first 3 stack frames)
  *   - response : HTTP responses with status >= 400
@@ -15,7 +16,9 @@
  * for their own session's turn. `drain()` with no pages drains everything.
  *
  * URLs are redacted at the source (query, fragment, and userinfo removed), so
- * tokens in request URLs never reach the tool output.
+ * tokens in request URLs never reach the tool output. Console and page-error
+ * text is page data: URLs in it are redacted too, and each line is cut to
+ * MAX_TEXT so one huge log line cannot flood the agent's context.
  */
 
 import { redactUrl, redactUrlsInText } from "./url-policy.ts";
@@ -33,21 +36,27 @@ export interface TelemetryEvent {
 
 type Page = import("playwright").Page;
 
+/** Longest event text kept (characters). */
+const MAX_TEXT = 300;
+
 interface Stored {
   readonly event: TelemetryEvent;
-  readonly page: Page;
-  drained: boolean;
+  /** Arrival order across all tabs. */
+  readonly seq: number;
+}
+
+function clip(text: string): string {
+  const clean = redactUrlsInText(text);
+  return clean.length > MAX_TEXT ? clean.slice(0, MAX_TEXT - 1) + "…" : clean;
 }
 
 export class Telemetry {
   private readonly max: number;
-  private readonly events: Stored[] = [];
-  /** Total events drained so far (for peekCursor). */
-  private cursor = 0;
-  /** Last console text, for dedup of identical consecutive messages. */
-  private lastConsoleText: string | null = null;
-  private repeatCount = 0;
-  private readonly attached = new WeakSet<Page>();
+  /** Unread events per tab, oldest first, at most `max` each. */
+  private readonly perPage = new Map<Page, Stored[]>();
+  private seq = 0;
+  /** Last console text per tab, for dedup of identical consecutive messages. */
+  private readonly lastConsole = new WeakMap<Page, { text: string; count: number }>();
 
   constructor(max = 200) {
     this.max = max;
@@ -55,17 +64,17 @@ export class Telemetry {
 
   /** Attach persistent listeners to a Playwright Page. Idempotent per page. */
   attach(page: Page): void {
-    if (this.attached.has(page)) return;
-    this.attached.add(page);
+    if (this.perPage.has(page)) return;
+    this.perPage.set(page, []);
+    // A closed tab's unread events are dropped with it.
+    page.on("close", () => this.perPage.delete(page));
     page.on("console", (msg) => {
       const type = msg.type();
       if (type !== "error" && type !== "warning") return;
       const loc = msg.location();
       const source = loc.url ? redactUrl(loc.url) : "(inline)";
-      const text = `[${type.toUpperCase()}] ${msg.text()} (${source})`;
-      this.addConsole(page, text);
+      this.addConsole(page, `[${type.toUpperCase()}] ${clip(msg.text())} (${source})`);
     });
-
     page.on("pageerror", (err) => {
       const stack = (err.stack ?? "")
         .split("\n")
@@ -75,37 +84,34 @@ export class Telemetry {
         .join(" | ");
       this.add(page, {
         type: "pageerror",
-        text: `[PAGE ERROR] ${err.message}${stack ? ` | ${stack}` : ""}`,
+        text: clip(`[PAGE ERROR] ${err.message}${stack ? ` | ${stack}` : ""}`),
         source: "(page)",
         timestamp: Date.now(),
       });
     });
-
     page.on("response", (resp) => {
       if (resp.status() < 400) return;
       const url = redactUrl(resp.url());
       this.add(page, {
         type: "response",
-        text: `[HTTP ${resp.status()}] ${resp.request().method()} ${url}`,
+        text: clip(`[HTTP ${resp.status()}] ${resp.request().method()} ${url}`),
         source: url,
         timestamp: Date.now(),
       });
     });
-
     page.on("requestfailed", (req) => {
       const failure = req.failure();
       const reason = failure?.errorText ?? "failed";
       const url = redactUrl(req.url());
       this.add(page, {
         type: "requestfailed",
-        text: `[NET FAIL] ${req.method()} ${url} - net::${reason}`,
+        text: clip(`[NET FAIL] ${req.method()} ${url} - net::${reason}`),
         source: url,
         timestamp: Date.now(),
       });
     });
   }
 
-  /** Record a console message, deduplicating identical consecutive spam. */
   /**
    * Record a console message, collapsing consecutive duplicates *inside the
    * current undrained delta*. Once a message has been drained, an identical
@@ -113,55 +119,50 @@ export class Telemetry {
    * happened again, instead of reporting "Errors: none".
    */
   private addConsole(page: Page, text: string): void {
-    const last = this.events[this.events.length - 1];
-    if (
-      last !== undefined &&
-      !last.drained &&
-      last.page === page &&
-      last.event.type === "console" &&
-      text === this.lastConsoleText
-    ) {
-      this.repeatCount += 1;
-      last.event.text = `${text} (x${this.repeatCount})`;
-      last.event.repeat = ` (x${this.repeatCount})`;
+    const list = this.perPage.get(page);
+    const last = list?.[list.length - 1];
+    const previous = this.lastConsole.get(page);
+    if (last !== undefined && last.event.type === "console" && previous !== undefined && previous.text === text) {
+      previous.count += 1;
+      last.event.text = `${text} (x${previous.count})`;
+      last.event.repeat = ` (x${previous.count})`;
       last.event.timestamp = Date.now();
       return;
     }
-    this.lastConsoleText = text;
-    this.repeatCount = 1;
+    this.lastConsole.set(page, { text, count: 1 });
     this.add(page, { type: "console", text, source: "(console)", timestamp: Date.now() });
   }
 
   private add(page: Page, event: TelemetryEvent): void {
-    this.events.push({ event, page, drained: false });
-    if (this.events.length > this.max) this.events.shift();
+    const list = this.perPage.get(page);
+    if (list === undefined) return;
+    list.push({ event, seq: ++this.seq });
+    if (list.length > this.max) list.shift();
   }
 
   /**
    * Drain the events not drained yet, in arrival order: all of them, or only
    * those from `pages`. Drained events are never returned again.
    */
-  drain(pages?: readonly Page[]): { readonly events: TelemetryEvent[]; readonly cursor: number } {
-    const only = pages === undefined ? null : new Set(pages);
-    const out: TelemetryEvent[] = [];
-    for (const stored of this.events) {
-      if (stored.drained || (only !== null && !only.has(stored.page))) continue;
-      stored.drained = true;
-      out.push(stored.event);
+  drain(pages?: readonly Page[]): { readonly events: TelemetryEvent[] } {
+    const from = pages === undefined ? [...this.perPage.keys()] : [...new Set(pages)];
+    const out: Stored[] = [];
+    for (const page of from) {
+      const list = this.perPage.get(page);
+      if (list === undefined || list.length === 0) continue;
+      out.push(...list);
+      list.length = 0;
+      // A repeat after a drain starts a fresh event.
+      this.lastConsole.delete(page);
     }
-    this.cursor += out.length;
-    // Drained events at the front are no longer needed.
-    while (this.events.length > 0 && this.events[0]!.drained) this.events.shift();
-    return { events: out, cursor: this.cursor };
+    out.sort((a, b) => a.seq - b.seq);
+    return { events: out.map((stored) => stored.event) };
   }
 
-  /** Snapshot the current cursor without consuming (for peek / testing). */
-  peekCursor(): number {
-    return this.cursor;
-  }
-
-  /** Total events currently in the buffer. */
+  /** Unread events currently buffered, across all tabs. */
   size(): number {
-    return this.events.length;
+    let total = 0;
+    for (const list of this.perPage.values()) total += list.length;
+    return total;
   }
 }

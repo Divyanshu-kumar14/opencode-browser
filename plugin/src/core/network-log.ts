@@ -8,7 +8,7 @@
  */
 
 import type { Page } from "playwright";
-import { redactUrl } from "./url-policy.ts";
+import { redactUrl, redactUrlsInText } from "./url-policy.ts";
 import { sanitizePageText } from "../utils/formatter.ts";
 
 export interface RequestEntry {
@@ -133,6 +133,6 @@ function newest<T>(list: readonly T[], limit: number | undefined): T[] {
 }
 
 function clip(text: string): string {
-  const clean = sanitizePageText(text);
+  const clean = sanitizePageText(redactUrlsInText(text));
   return clean.length > MAX_TEXT ? clean.slice(0, MAX_TEXT - 1) + "…" : clean;
 }

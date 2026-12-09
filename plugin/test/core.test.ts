@@ -198,6 +198,33 @@ describe("viewport module", () => {
 });
 
 describe("telemetry", () => {
+  test("a huge console line is cut short, and URLs in console text lose their query", () => {
+    const page = new FakePage();
+    const telemetry = new Telemetry(200);
+    telemetry.attach(asPage(page));
+    page.emit("console", consoleMessage("error", "x".repeat(200_000)));
+    page.emit("console", consoleMessage("error", "callback https://api.example/cb?token=CONSOLESECRET failed"));
+    page.emit("pageerror", Object.assign(new Error("y".repeat(50_000) + " https://a.example/?k=ERRSECRET"), { stack: "" }));
+    const events = telemetry.drain().events;
+    expect(events).toHaveLength(3);
+    for (const event of events) expect(event.text.length).toBeLessThanOrEqual(400);
+    expect(events[1]!.text).toContain("https://api.example/cb");
+    expect(events[1]!.text).not.toContain("CONSOLESECRET");
+    expect(events.map((e) => e.text).join(" ")).not.toContain("ERRSECRET");
+  });
+
+  test("a noisy tab cannot push another tab's unread errors out of the buffer", () => {
+    const quiet = new FakePage();
+    const noisy = new FakePage();
+    const telemetry = new Telemetry(10);
+    telemetry.attach(asPage(quiet));
+    telemetry.attach(asPage(noisy));
+    quiet.emit("console", consoleMessage("error", "the agent's 404"));
+    for (let i = 0; i < 50; i++) noisy.emit("console", consoleMessage("warning", `spam ${i}`));
+    const events = telemetry.drain([asPage(quiet)]).events;
+    expect(events.map((e) => e.text).join(" ")).toContain("the agent's 404");
+  });
+
   test("collapses duplicate console spam inside one delta", () => {
     const page = new FakePage();
     const telemetry = new Telemetry(200);

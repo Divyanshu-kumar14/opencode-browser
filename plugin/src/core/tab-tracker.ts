@@ -22,6 +22,7 @@
  */
 
 import type { Page } from "playwright";
+import { redactUrl } from "./url-policy.ts";
 
 /** The session turns belong to when the caller names none. */
 export const DEFAULT_SESSION = "unknown";
@@ -205,8 +206,9 @@ export class TabTracker<P extends TabPage = Page> {
     const pending = this.pending.get(sessionId);
     this.pending.delete(sessionId);
     if (!pending || pending.page.isClosed()) return null;
-    if (pending.reason === "closed") return `Active tab closed; switched to tab: ${pending.page.url()}`;
-    return `Switched to new tab: ${pending.page.url()}`;
+    const url = redactUrl(pending.page.url());
+    if (pending.reason === "closed") return `Active tab closed; switched to tab: ${url}`;
+    return `Switched to new tab: ${url}`;
   }
 
   /** Forget every tab, owner, active pointer and pending notice. */

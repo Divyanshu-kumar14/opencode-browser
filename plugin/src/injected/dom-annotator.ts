@@ -88,8 +88,10 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     if (value !== "") return value.trim();
     const title = el.getAttribute("title");
     if (title) return title.trim();
+    // A link named by its target loses the query string and fragment
+    // (tokens live there).
     const href = el.getAttribute("href");
-    if (href) return href;
+    if (href) return href.split(/[?#]/)[0] || href;
     const text = (el.textContent || "").trim();
     return text;
   }

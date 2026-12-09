@@ -18,6 +18,9 @@ const PAGES: Record<string, string> = {
 <input id=pw type=password oninput="this.setAttribute('value', this.value)">
 <input autocomplete="cc-number" value="4111111111111111">
 <input id=name value="Ada">`,
+  "/links": `<!doctype html><title>Links</title>
+<a href="/next?session=HREFSECRET#frag">Next page</a>
+<button onclick="window.open('/popup?code=POPSECRET')">Open popup</button>`,
 };
 
 let server: FixtureServer | null = null;
@@ -69,6 +72,27 @@ describe("browse_inspect", () => {
     expect(card).not.toContain("4111111111111111");
     // Ordinary fields keep their value: it is what inspect is for.
     expect(name).toContain('value="Ada"');
+  }, 30000);
+});
+
+describe("URLs", () => {
+  test("the page URL, link targets and tab notices lose their query string", async () => {
+    if (!handle) return;
+    const ctx = session();
+    const result = await handle.session.turn(
+      { kind: "navigate", action: "goto", url: base + "/links?token=URLSECRET#frag", screenshot: false },
+      ctx,
+    );
+    const body = text(result);
+    expect(body).toContain(`URL: ${base}/links — Links`);
+    expect(body).not.toContain("URLSECRET");
+    expect(String(result.metadata["url"])).not.toContain("URLSECRET");
+    expect(body).not.toContain("HREFSECRET");
+    expect(body).toContain('href="/next"');
+    const popup = await handle.session.turn({ kind: "act", actions: [{ type: "click", elementId: 1 }], screenshot: false }, ctx);
+    expect(text(popup)).toContain("Switched to new tab");
+    expect(text(popup)).not.toContain("POPSECRET");
+    expect(String(popup.metadata["url"])).not.toContain("POPSECRET");
   }, 30000);
 });
 

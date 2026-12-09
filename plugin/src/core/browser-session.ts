@@ -157,10 +157,11 @@ export class PlaywrightBrowserSession implements BrowserSession {
       const notice =
         [intent.notice, dialogNotes, perception.notice].filter((n): n is string => !!n).join("\n\n") || null;
       const snapshot: TurnSnapshot = {
-        url: target.url(),
+        // URLs lose query, fragment and user info: tokens live there.
+        url: redactUrl(target.url()),
         title: await target.title().catch(() => ""),
         tabId: this.manager.tabs.idOf(target),
-        elements: perception.elements,
+        elements: perception.elements.map((el) => (el.href ? { ...el, href: redactUrl(el.href) } : el)),
         frames: perception.frames,
         screenshotPath: perception.screenshotPath,
         width: perception.width,

@@ -53,6 +53,34 @@ export interface PerceiveOptions {
 
 const MAX_ATTEMPTS = 3;
 
+/** Every screenshot file this module writes starts with this. */
+const SCREENSHOT_PREFIX = "opencode-som-";
+
+/**
+ * Delete this module's screenshots older than `maxAgeMs` from `dir`. They are
+ * per-turn artifacts, and the temp folder is often RAM (tmpfs), so a long
+ * running machine would otherwise fill it. Other files are left alone.
+ * Best-effort: a file that cannot be read or removed is skipped.
+ */
+export function pruneScreenshots(dir: string, maxAgeMs = SCREENSHOT_MAX_AGE_MS, now = Date.now()): void {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(SCREENSHOT_PREFIX) || !name.endsWith(".png")) continue;
+    const file = path.join(dir, name);
+    try {
+      const st = fs.lstatSync(file);
+      if (st.isFile() && now - st.mtimeMs > maxAgeMs) fs.unlinkSync(file);
+    } catch {
+      // Gone already, or not ours to remove.
+    }
+  }
+}
+
 export async function perceive(page: Page, opts: PerceiveOptions): Promise<Perception> {
   let lastRace: unknown = null;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
@@ -159,11 +187,21 @@ function firstLine(error: unknown): string | null {
   return message.split("\n")[0] ?? null;
 }
 
+/** When this process last pruned the screenshot folder. */
+let lastPruneAt = 0;
+const PRUNE_EVERY_MS = 60 * 60 * 1000;
+const SCREENSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 async function savePng(buffer: Buffer, screenshotDir: string): Promise<string> {
   ensurePrivateDir(screenshotDir);
+  // A process can run for days: prune at most once an hour while it saves.
+  if (Date.now() - lastPruneAt > PRUNE_EVERY_MS) {
+    lastPruneAt = Date.now();
+    pruneScreenshots(screenshotDir, SCREENSHOT_MAX_AGE_MS);
+  }
   const file = path.join(
     screenshotDir,
-    `opencode-som-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.png`,
+    `${SCREENSHOT_PREFIX}${Date.now()}-${crypto.randomBytes(4).toString("hex")}.png`,
   );
   // 0600 and O_CREAT|O_EXCL: private even under a shared parent directory, and
   // never follows a planted file or symlink.

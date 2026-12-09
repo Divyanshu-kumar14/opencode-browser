@@ -231,7 +231,7 @@ Everything is optional; set environment variables before starting OpenCode.
 | Variable | Default | Description |
 |---|---|---|
 | `OPENCODE_BROWSER_SCREENSHOTS` | `1` | Attach a screenshot to every result. `0` returns text only. |
-| `OPENCODE_BROWSER_SCREENSHOT_DIR` | `$TMPDIR/opencode/browser-screenshots` | Where screenshots are written (owner-only). |
+| `OPENCODE_BROWSER_SCREENSHOT_DIR` | `$TMPDIR/opencode/browser-screenshots` | Where screenshots are written (owner-only). Screenshots older than a day are deleted. |
 | `OPENCODE_BROWSER_MAX_ELEMENTS` | `100` | Most elements in one element map. |
 | `OPENCODE_BROWSER_MAX_TELEMETRY` | `200` | Most errors kept between calls. |
 

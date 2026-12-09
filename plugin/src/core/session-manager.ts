@@ -25,6 +25,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import type { ResolvedConfig } from "../config.ts";
 import { loadConfig } from "../config.ts";
 import { Telemetry } from "./telemetry.ts";
+import { pruneScreenshots } from "./perception.ts";
 import { pageScripts } from "./page-agent.ts";
 import { Dialogs } from "./dialogs.ts";
 import { Downloads } from "./files.ts";
@@ -277,6 +278,8 @@ export class BrowserSessionManager {
    * and the next call runs the full setup again.
    */
   private async launchAndSetup(): Promise<void> {
+    // Screenshots are kept for a day; older ones only use space.
+    pruneScreenshots(this.config.screenshotDir);
     // Explicit URL wins; otherwise a real browser already listening on 9222 is
     // adopted instead of launching the plugin's own Chromium.
     const cdpUrl = await resolveCdpEndpoint(this.config);

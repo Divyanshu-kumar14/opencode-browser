@@ -33,6 +33,7 @@ import {
 } from "./turn.ts";
 import { resolveViewport, viewportSizeOf } from "./viewport.ts";
 import { checkNavigationUrl, redactUrl } from "./url-policy.ts";
+import { awaitChallenge, blockedNotice, DENIED_NOTICE, HANDOFF_REASON, passedNotice } from "./challenge.ts";
 
 /** Who is asking: the OpenCode session whose tool call this turn serves. */
 export interface TurnContext {
@@ -70,6 +71,8 @@ interface Intent {
 const UNKNOWN_SESSION = DEFAULT_SESSION;
 
 export class PlaywrightBrowserSession implements BrowserSession {
+  /** Tabs whose bot check was already waited out (by URL), so repeat turns report it at once. */
+  private readonly challengeWaited = new WeakMap<Page, string>();
   /**
    * `perceiveTab` is the perception adapter: core/perception.ts in
    * production, a stand-in in turn-loop tests.
@@ -196,21 +199,21 @@ export class PlaywrightBrowserSession implements BrowserSession {
       case "network":
         return Promise.resolve(this.networkIntent(page, request));
       case "navigate":
-        return this.navigateIntent(page, request);
+        return this.navigateIntent(page, request).then((intent) => this.withChallenge(page, intent, sessionId));
       case "act":
-        return this.actIntent(page, request.actions);
+        return this.actIntent(page, request.actions).then((intent) => this.withChallenge(page, intent, sessionId));
       case "observe":
-        return Promise.resolve({ annotate: request.annotate !== false, fullPage: request.fullPage ?? false });
+        return this.withChallenge(page, { annotate: request.annotate !== false, fullPage: request.fullPage ?? false }, sessionId, false);
       case "inspect":
         return this.inspectIntent(page, request);
       case "viewport":
         return this.viewportIntent(page, request, sessionId);
       case "read":
-        return this.readIntent(page, request);
+        return this.readIntent(page, request).then((intent) => this.withChallenge(page, intent, sessionId, false));
       case "dialog":
         return Promise.resolve(this.dialogIntent(page, request));
       case "wait":
-        return this.waitIntent(page, request);
+        return this.waitIntent(page, request).then((intent) => this.withChallenge(page, intent, sessionId, false));
       case "evaluate":
         return this.evaluateIntent(page, request);
     }
@@ -369,6 +372,49 @@ export class PlaywrightBrowserSession implements BrowserSession {
     };
   }
 
+  /**
+   * The turn may have landed on a bot check (core/challenge.ts). Turns that
+   * act (`mayWait`) wait for it to clear by itself, once per page and URL;
+   * then, or on a turn that only looks, it is reported at once. A check that
+   * does not clear hands the tab to the user; a denial is only reported.
+   */
+  private async withChallenge(page: Page, intent: Intent, sessionId: string, mayWait = true): Promise<Intent> {
+    // A click can move the session to a popup; check the tab it is on now.
+    await this.manager.tabs.attributed();
+    const active = this.manager.tabs.active(sessionId);
+    const target = active && !active.isClosed() ? active : page;
+    const config = this.manager.getConfig();
+    const url = target.url();
+    const waited = this.challengeWaited.get(target) === url;
+    const waitMs = mayWait && !waited ? config.challengeWaitMs : 0;
+    const outcome = await awaitChallenge(target, waitMs, () => waitForSettled(target, {
+      maxTimeoutMs: config.settleMaxTimeoutMs,
+      quietWindowMs: config.settleQuietWindowMs,
+    }));
+    if (outcome.kind === "none") {
+      this.challengeWaited.delete(target);
+      return intent;
+    }
+    const metadata: Record<string, unknown> = { ...(intent.metadata ?? {}), challenge: outcome.kind };
+    const join = (note: string): string => [intent.notice, note].filter((n): n is string => !!n).join("\n\n");
+    if (outcome.kind === "passed") {
+      this.challengeWaited.delete(target);
+      return { ...intent, notice: join(passedNotice(outcome.waitedMs)), metadata };
+    }
+    if (outcome.kind === "denied") return { ...intent, notice: join(DENIED_NOTICE), metadata };
+    if (waitMs > 0) this.challengeWaited.set(target, url);
+    const visible = !config.headless || this.manager.presence.enabled;
+    return {
+      ...intent,
+      notice: join(blockedNotice(outcome.challenge, outcome.waitedMs, visible)),
+      metadata: { ...metadata, challengeType: outcome.challenge, handedOff: true },
+      after: async () => {
+        await intent.after?.();
+        await this.manager.presence.handOff(sessionId, target, HANDOFF_REASON[outcome.challenge]);
+      },
+    };
+  }
+
   private async tabsIntent(
     page: Page,
     request: Extract<TurnRequest, { kind: "tabs" }>,
@@ -395,6 +441,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
             await this.navigate(opened, "goto", request.url, undefined);
             await this.settle(opened, activity);
           });
+          return this.withChallenge(opened, { metadata: { opened: tabs.idOf(opened) } }, sessionId);
         }
         return { metadata: { opened: tabs.idOf(opened) } };
       }

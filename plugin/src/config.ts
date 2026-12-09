@@ -73,6 +73,12 @@ export interface ResolvedConfig {
   readonly evalPrompt: boolean;
   /** browse_eval deadline (OPENCODE_BROWSER_EVAL_TIMEOUT_MS, default 30000 ms). */
   readonly evalTimeoutMs: number;
+  /**
+   * How long a turn that lands on a Cloudflare check waits for it to pass by
+   * itself before handing the tab to the user (OPENCODE_BROWSER_CHALLENGE_WAIT_MS,
+   * default 15000 ms; 0 hands off at once).
+   */
+  readonly challengeWaitMs: number;
   /** Perception budget per turn (no env var, default 15000 ms). */
   readonly perceptionTimeoutMs: number;
 }
@@ -156,6 +162,7 @@ export function loadConfig(): ResolvedConfig {
     allowFileUrls: envBool("OPENCODE_BROWSER_ALLOW_FILE_URLS", false),
     evalPrompt: envBool("OPENCODE_BROWSER_EVAL_PROMPT", true),
     evalTimeoutMs: envNum("OPENCODE_BROWSER_EVAL_TIMEOUT_MS", 30000),
+    challengeWaitMs: Math.max(0, envNum("OPENCODE_BROWSER_CHALLENGE_WAIT_MS", 15000)),
     perceptionTimeoutMs: 15000,
   };
 }

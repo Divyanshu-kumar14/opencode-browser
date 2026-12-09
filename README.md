@@ -67,6 +67,10 @@ so ids always match the page the agent is looking at.
 - A **Stop** button interrupts the agent and hands the tab back to you.
 - `browse_handoff` asks you to do the steps only you should do, such as signing in, MFA or a CAPTCHA,
   then the agent continues.
+- Cloudflare checks are detected on every turn: the "Just a moment…" page and an unticked
+  "Verify you are human" box on a normal page. The agent waits for the check to pass on its own; if
+  it does not, the tab is handed to you and the agent is told not to retry. A Cloudflare block page
+  ("Sorry, you have been blocked") is reported at once, since nobody can clear it.
 - Nothing blocks you: you can click and type in an agent tab at any time.
 
 **Safety**
@@ -220,6 +224,7 @@ Everything is optional; set environment variables before starting OpenCode.
 |---|---|---|
 | `OPENCODE_BROWSER_INDICATORS` | `1` | Show the HUD and Stop button on the agent's tabs. `0` hides them. |
 | `OPENCODE_BROWSER_HUD_TIMEOUT_MS` | `30000` | Hide the HUD this long after the last browser call when OpenCode sends no idle signal (after an interrupt or a failure). |
+| `OPENCODE_BROWSER_CHALLENGE_WAIT_MS` | `15000` | How long to wait for a Cloudflare check to pass on its own before handing the tab to you. `0` hands off at once. |
 
 **Output**
 
@@ -318,6 +323,7 @@ shipped.
 | Blank or stale element map | Take `browse_snapshot`; check the screenshot and "Frames not indexed". |
 | `INVALID_INPUT` | A parameter failed validation (schema, URL, site rule, selector, upload path); the message says which. |
 | Stale profile lock after a crash | Close leftover Chromium, then remove `.opencode/browser-profile/SingletonLock`. |
+| Stuck on a Cloudflare "Verify you are human" page | Complete the check in the agent's tab, then tell the agent. The profile keeps the clearance cookie, so the site usually lets the agent through for a while. If the check keeps failing, attach your own Chrome (`OPENCODE_BROWSER_CDP_URL`); the agent never solves these checks itself. |
 | Browser tests are skipped | Chromium could not launch; set `OPENCODE_BROWSER_E2E=1` to make that a failure. |
 
 ## Compatibility and limitations

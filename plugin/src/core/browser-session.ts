@@ -110,8 +110,6 @@ export class PlaywrightBrowserSession implements BrowserSession {
     const page = await this.manager.ensureActivePage(sessionId);
     const config = this.manager.getConfig();
     let target: Page = page;
-    // Tabs opened while this turn runs (popups) belong to this session.
-    this.manager.tabs.beginTurn(sessionId);
     let afterTurn: (() => Promise<void>) | undefined;
     try {
       // Site rules must be in place on this session's tabs before it acts.
@@ -177,7 +175,6 @@ export class PlaywrightBrowserSession implements BrowserSession {
       afterTurn = intent.after;
       return formatTurn(intent.outcome ? intent.outcome(snapshot, metadata) : { kind: "page", snapshot, metadata });
     } finally {
-      this.manager.tabs.endTurn(sessionId);
       // Never leave the pill showing a stale step: "Thinking…" while the agent
       // is still working, cleared when it is not (headless, or released).
       // Perception restores the hidden HUD before this runs.
@@ -195,13 +192,13 @@ export class PlaywrightBrowserSession implements BrowserSession {
       case "handoff":
         return this.handoffIntent(page, request, sessionId);
       case "upload":
-        return this.uploadIntent(page, request);
+        return this.whileActing(sessionId, () => this.uploadIntent(page, request));
       case "network":
         return Promise.resolve(this.networkIntent(page, request));
       case "navigate":
         return this.navigateIntent(page, request).then((intent) => this.withChallenge(page, intent, sessionId));
       case "act":
-        return this.actIntent(page, request.actions).then((intent) => this.withChallenge(page, intent, sessionId));
+        return this.actIntent(page, request.actions, sessionId).then((intent) => this.withChallenge(page, intent, sessionId));
       case "observe":
         return this.withChallenge(page, { annotate: request.annotate !== false, fullPage: request.fullPage ?? false }, sessionId, false);
       case "inspect":
@@ -215,7 +212,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
       case "wait":
         return this.waitIntent(page, request).then((intent) => this.withChallenge(page, intent, sessionId, false));
       case "evaluate":
-        return this.evaluateIntent(page, request);
+        return this.whileActing(sessionId, () => this.evaluateIntent(page, request));
     }
   }
 
@@ -227,16 +224,33 @@ export class PlaywrightBrowserSession implements BrowserSession {
     return { settle, metadata: { action: request.action } };
   }
 
-  private async actIntent(page: Page, requested: readonly Action[]): Promise<Intent> {
+  /**
+   * A tab with no opener (a noopener link, window.open from browse_eval)
+   * that appears while `run` acts belongs to `sessionId`. Only actions count
+   * (interact, upload, eval, each with its settle): a tab the user opens
+   * during a wait, a navigation or a Cloudflare wait is theirs.
+   */
+  private async whileActing<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
+    this.manager.tabs.beginTurn(sessionId);
+    try {
+      return await run();
+    } finally {
+      this.manager.tabs.endTurn(sessionId);
+    }
+  }
+
+  private async actIntent(page: Page, requested: readonly Action[], sessionId: string): Promise<Intent> {
     const actions = [...requested];
     if (actions.length === 0) {
       throw new Error("browse_interact: pass `actions` or a single `type` action");
     }
     if (actions.length > 1) await hud.status(page, `Batch: ${actions.length} actions`);
-    const { batch, settle } = await this.withNetwork(page, async (activity) => {
-      const batch = await execBatch(page, actions);
-      return { batch, settle: await this.settle(page, activity) };
-    });
+    const { batch, settle } = await this.whileActing(sessionId, () =>
+      this.withNetwork(page, async (activity) => {
+        const batch = await execBatch(page, actions);
+        return { batch, settle: await this.settle(page, activity) };
+      }),
+    );
     if (batch.staleElementId !== null) {
       await hud.status(page, `Stopped at [${batch.staleElementId}] — stale`);
     } else if (actions.length > 1) {

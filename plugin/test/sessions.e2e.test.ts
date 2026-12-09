@@ -104,6 +104,49 @@ describe("one tab per session", () => {
   }, 90000);
 });
 
+describe("tabs the user opens", () => {
+  test("a tab the user opens while a turn runs is not taken by the agent", async () => {
+    if (!ready()) return;
+    await go("ses_user_tab", "second");
+    const mine = env!.manager.tabs.active("ses_user_tab");
+    const context = (env!.manager as unknown as { context: BrowserContext }).context;
+    // A long turn, and meanwhile the user opens a tab (Ctrl+T has no opener).
+    const turn = env!.session.turn(
+      { kind: "wait", conditions: { ms: 1500 }, timeoutMs: 3000, screenshot: false },
+      { sessionId: "ses_user_tab" },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const userTab = await context.newPage();
+    await userTab.goto(base + "second");
+    const result = await turn;
+    await env!.manager.tabs.attributed();
+    expect(env!.manager.tabs.ownerOf(userTab)).toBeNull();
+    expect(env!.manager.tabs.active("ses_user_tab")).toBe(mine);
+    expect(text(result)).not.toContain("Switched to new tab");
+    await userTab.close();
+  }, 30000);
+
+  test("a noopener link the agent clicks still opens in the agent's tab set", async () => {
+    if (!ready()) return;
+    const sessionId = "ses_noopener";
+    await go(sessionId, "second");
+    const before = env!.manager.tabs.active(sessionId)!;
+    await before.evaluate((href) => {
+      const a = document.createElement("a");
+      a.href = href;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = "Open without opener";
+      a.style.cssText = "position:fixed;top:0;left:0;padding:20px;background:#fff;z-index:9";
+      document.body.prepend(a);
+    }, base + "second");
+    await env!.session.turn({ kind: "act", actions: [{ type: "click", selector: "a[rel=noopener]" }], screenshot: false }, { sessionId });
+    const after = env!.manager.tabs.active(sessionId)!;
+    expect(after).not.toBe(before);
+    expect(env!.manager.tabs.ownerOf(after)).toBe(sessionId);
+  }, 30000);
+});
+
 describe("parallel sessions", () => {
   const slowEval = (sessionId: string, marker: string) =>
     env!.session.turn(

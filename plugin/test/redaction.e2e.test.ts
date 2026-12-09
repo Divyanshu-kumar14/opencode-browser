@@ -5,6 +5,10 @@
  * cannot launch unless OPENCODE_BROWSER_E2E=1.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { ToolResult } from "../src/core/turn.ts";
 import { skipReason, startBrowser, type BrowserHandle, type FixtureServer } from "./harness.ts";
 
@@ -66,4 +70,22 @@ describe("browse_inspect", () => {
     // Ordinary fields keep their value: it is what inspect is for.
     expect(name).toContain('value="Ada"');
   }, 30000);
+});
+
+describe("browser profile", () => {
+  test("git never picks up the profile, even inside a project whose .opencode/ is committed", async () => {
+    if (!handle) return;
+    // The default profile is .opencode/browser-profile in the project folder.
+    const project = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "opencode-proj-"));
+    const profileDir = path.join(project, ".opencode", "browser-profile");
+    spawnSync("git", ["init", "-q", project]);
+    const own = await startBrowser({ profileDir });
+    try {
+      const status = spawnSync("git", ["-C", project, "status", "--porcelain", "--untracked-files=all"], { encoding: "utf8" });
+      expect(status.stdout.trim()).toBe("");
+    } finally {
+      await own.close();
+      fs.rmSync(project, { recursive: true, force: true });
+    }
+  }, 60000);
 });

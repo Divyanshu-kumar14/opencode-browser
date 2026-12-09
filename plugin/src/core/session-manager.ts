@@ -19,6 +19,8 @@
  * signal teardown.
  */
 
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import type { ResolvedConfig } from "../config.ts";
 import { loadConfig } from "../config.ts";
@@ -290,6 +292,7 @@ export class BrowserSessionManager {
         // --start-maximized when headful). Playwright passes --no-sandbox
         // unless chromiumSandbox is enabled — that flag is what drew Chrome's
         // "unsupported command-line flag" infobar, so opt in.
+        ignoreInGit(this.config.profileDir);
         context = await chromium.launchPersistentContext(this.config.profileDir, {
           headless: this.config.headless,
           ...("viewport" in viewportOptions ? { viewport: viewportOptions.viewport } : {}),
@@ -357,4 +360,15 @@ export class BrowserSessionManager {
     // Best-effort: the page still works without perception or the HUD.
     for (const script of this.pageScripts) void page.evaluate(script).catch(() => undefined);
   }
+}
+
+/**
+ * The profile holds logins (cookies) and by default sits in the project's
+ * .opencode/ folder, which people commit. A `*` .gitignore inside it keeps
+ * git from ever adding it.
+ */
+function ignoreInGit(profileDir: string): void {
+  fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  const file = path.join(profileDir, ".gitignore");
+  if (!fs.existsSync(file)) fs.writeFileSync(file, "# Browser profile (logins): never commit.\n*\n");
 }

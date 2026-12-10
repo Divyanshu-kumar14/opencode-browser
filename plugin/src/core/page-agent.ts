@@ -28,7 +28,22 @@ export function pageScripts(maxElements: number): readonly string[] {
 
 type HudMethod = "updateStatus" | "moveCursor" | "showClickRipple" | "setPresent" | "setHandoff";
 
+/**
+ * A tab whose navigation is pending (a server that never answers) cannot run
+ * page.evaluate until the navigation settles, which can take minutes. HUD
+ * calls run in every turn's cleanup, so they must never wait on that.
+ */
+const HUD_CALL_TIMEOUT_MS = 2000;
+
 function callHud(page: Evaluator, method: HudMethod, args: readonly unknown[]): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, HUD_CALL_TIMEOUT_MS);
+  });
+  return Promise.race([sendHud(page, method, args), bound]).finally(() => clearTimeout(timer));
+}
+
+function sendHud(page: Evaluator, method: HudMethod, args: readonly unknown[]): Promise<void> {
   return page
     .evaluate(
       ({ names, method, args }: { names: Names; method: string; args: unknown[] }) => {

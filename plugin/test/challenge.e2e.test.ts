@@ -44,6 +44,13 @@ const ORIGIN_DOWN_HTML = `<!doctype html><title>127.0.0.1 | 522: Connection time
 <div class="cf-wrapper cf-header cf-error-overview"><h1><span class="cf-error-type">Connection timed out</span>
 <span class="cf-error-code">522</span></h1></div></div></div>`;
 
+// After a check clears, real sites (stackoverflow.com) still carry Cloudflare's
+// options object on an ordinary page full of content.
+const CLEARED_HTML = `<!doctype html><title>Newest Questions - Real Site</title>
+<script>window._cf_chl_opt = { cType: "managed" };</script>
+<main><h1>Newest Questions</h1>${"<p>An ordinary paragraph of real page content that a person came to read.</p>".repeat(60)}
+<a href="/">Home</a></main>`;
+
 const html = (body: string, headers: Record<string, string> = {}): Response =>
   new Response(body, { headers: { "content-type": "text/html", ...headers } });
 
@@ -51,6 +58,9 @@ function startChallengeServer(): FixtureServer {
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
+    // The /never route holds its connection; Bun's default would drop it after
+    // 10 s, which would hide a turn that waits on it.
+    idleTimeout: 60,
     fetch(req) {
       const url = new URL(req.url);
       const cleared = (req.headers.get("cookie") ?? "").includes("cf_clearance=ok");
@@ -77,6 +87,13 @@ function startChallengeServer(): FixtureServer {
           return new Response(DENIED_HTML, { status: 403, headers: { "content-type": "text/html" } });
         case "/origin-down":
           return new Response(ORIGIN_DOWN_HTML, { status: 522, headers: { "content-type": "text/html" } });
+        case "/cleared-leftover":
+          return html(CLEARED_HTML);
+        // A check page whose load never finishes: a script that never answers.
+        case "/hangs":
+          return html(interstitialHtml().replace("</body>", '<script src="/never"></script></body>'), { "cf-mitigated": "challenge" });
+        case "/never":
+          return new Promise<Response>(() => undefined);
         case "/links":
           return html(
             "<!doctype html><title>Links</title><a href='/stuck'>Open protected page</a>" +
@@ -98,7 +115,7 @@ beforeAll(async () => {
   server = startChallengeServer();
   base = server.url;
   try {
-    handle = await startBrowser({ challengeWaitMs: WAIT_MS });
+    handle = await startBrowser({ challengeWaitMs: WAIT_MS, navigationTimeoutMs: 3000 });
     // The widget frame's host, served locally so the suite never goes online.
     const context = (handle.manager as unknown as { context: BrowserContext }).context;
     await context.route("https://challenges.cloudflare.com/**", (route) =>
@@ -231,6 +248,29 @@ describe("interstitial", () => {
   }, 30000);
 });
 
+describe("a check page that never finishes loading", () => {
+  test("a navigation timeout on a check is a hand-off, not an error", async () => {
+    if (!handle) return;
+    const { value: result, ms } = await timed(() => goto(base + "hangs"));
+    // 3 s navigation timeout + 3 s wait for the check, with room for settle and perception.
+    expect(ms).toBeGreaterThanOrEqual(3000);
+    expect(ms).toBeLessThan(15000);
+    expect(result.metadata["challenge"]).toBe("blocked");
+    expect(result.metadata["handedOff"]).toBe(true);
+    expect(text(result)).toContain("Do not click the checkbox, reload, or navigate away");
+  }, 40000);
+
+  test("a navigation timeout on an ordinary page is still an error, returned when the timeout ends", async () => {
+    if (!handle) return;
+    const started = Date.now();
+    await expect(goto(base + "never")).rejects.toThrow(/Timeout/);
+    // 3 s navigation timeout + bounded cleanup (about 7 s in all). The tab cannot
+    // answer page.evaluate while the navigation is pending, and the fixture
+    // server holds it for 60 s, so a cleanup that waits on it takes far longer.
+    expect(Date.now() - started).toBeLessThan(12000);
+  }, 30000);
+});
+
 describe("Turnstile widget on a normal page", () => {
   test("an unticked visible box is handed to the user", async () => {
     if (!handle) return;
@@ -288,6 +328,18 @@ describe("block page and ordinary pages", () => {
     const result = await goto(base + "origin-down");
     expect(result.metadata["challenge"]).toBeUndefined();
     expect(text(result)).not.toContain("Cloudflare blocked this request");
+  }, 30000);
+
+  test("a page that kept Cloudflare's options object after the check cleared is not a check", async () => {
+    if (!handle) return;
+    const sessionId = newSession();
+    const { value: result, ms } = await timed(() => goto(base + "cleared-leftover", sessionId));
+    expect(ms).toBeLessThan(2500);
+    expect(result.metadata["challenge"]).toBeUndefined();
+    expect(text(result)).toContain("Newest Questions");
+    // Later turns on it stay unflagged too (this is where the agent kept being told "blocked").
+    const again = await snapshot(sessionId);
+    expect(again.metadata["challenge"]).toBeUndefined();
   }, 30000);
 
   test("an ordinary page is not delayed or flagged", async () => {

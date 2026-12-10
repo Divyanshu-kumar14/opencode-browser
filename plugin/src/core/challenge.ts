@@ -50,10 +50,13 @@ export async function detectChallenge(page: Page): Promise<ChallengeKind | null>
       const doc = w.document;
       if (!doc || !doc.documentElement) return null;
       const title = String(doc.title || "").trim().toLowerCase();
+      // The options object stays on the page after a check clears (stackoverflow.com
+      // keeps it on a full page of content), so it only counts on a near-empty page.
+      const bodyChars = String(doc.body ? doc.body.innerText : "").length;
       const interstitial =
-        w._cf_chl_opt !== undefined ||
         !!doc.querySelector("#challenge-form, #challenge-stage, #challenge-running, #cf-challenge-running") ||
-        title.startsWith("just a moment");
+        title.startsWith("just a moment") ||
+        (w._cf_chl_opt !== undefined && bodyChars < 1500);
       // The block page ("Sorry, you have been blocked", 1020 access denied).
       // Cloudflare's 5xx pages (521, 522: the site is down) share its wrapper
       // markup, so only the block headline or the block title counts.

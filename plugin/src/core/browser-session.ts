@@ -33,7 +33,7 @@ import {
 } from "./turn.ts";
 import { resolveViewport, viewportSizeOf } from "./viewport.ts";
 import { checkNavigationUrl, redactUrl } from "./url-policy.ts";
-import { awaitChallenge, blockedNotice, DENIED_NOTICE, HANDOFF_REASON, passedNotice } from "./challenge.ts";
+import { awaitChallenge, blockedNotice, DENIED_NOTICE, detectChallenge, HANDOFF_REASON, passedNotice } from "./challenge.ts";
 
 /** Who is asking: the OpenCode session whose tool call this turn serves. */
 export interface TurnContext {
@@ -219,7 +219,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
 
   private async navigateIntent(page: Page, request: Extract<TurnRequest, { kind: "navigate" }>): Promise<Intent> {
     const settle = await this.withNetwork(page, async (activity) => {
-      await this.navigate(page, request.action, request.url, request.waitUntil);
+      await this.navigateTolerant(page, request.action, request.url, request.waitUntil);
       return this.settle(page, activity);
     });
     return { settle, metadata: { action: request.action } };
@@ -453,7 +453,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
         await this.manager.sitesReady();
         if (request.url !== undefined) {
           await this.withNetwork(opened, async (activity) => {
-            await this.navigate(opened, "goto", request.url, undefined);
+            await this.navigateTolerant(opened, "goto", request.url, undefined);
             await this.settle(opened, activity);
           });
           return this.withChallenge(opened, { metadata: { opened: tabs.idOf(opened) } }, sessionId);
@@ -626,6 +626,27 @@ export class PlaywrightBrowserSession implements BrowserSession {
       return await run(activity);
     } finally {
       activity.dispose();
+    }
+  }
+
+  /**
+   * `navigate`, except that a load timeout on a bot check is not an error. A
+   * check page often never finishes loading (its scripts keep running), so the
+   * agent used to get a raw timeout, retry, and start the check over. The turn
+   * goes on and `withChallenge` waits for the check or hands the tab over.
+   */
+  private async navigateTolerant(
+    page: Page,
+    action: "goto" | "back" | "forward" | "reload",
+    url: string | undefined,
+    waitUntil: "load" | "domcontentloaded" | "networkidle" | undefined,
+  ): Promise<void> {
+    try {
+      await this.navigate(page, action, url, waitUntil);
+    } catch (error) {
+      if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
+      const check = await orNullAfter(detectChallenge(page), 1500);
+      if (check === null || check === undefined) throw error;
     }
   }
 

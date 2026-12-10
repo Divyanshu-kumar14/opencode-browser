@@ -57,6 +57,13 @@ export class TabTracker<P extends TabPage = Page> {
   private readonly pending = new Map<string, Pending<P>>();
   /** Sessions with a turn running, counted (a session runs one turn at a time). */
   private readonly running = new Map<string, number>();
+  /** Pages a session was given directly (own / activate); the opener lookup never re-assigns them. */
+  private readonly claimed = new WeakSet<object>();
+  /**
+   * Pages the opener lookup gave to a running session, with what that session
+   * had before, so a direct claim that comes later can undo it.
+   */
+  private readonly guessed = new WeakMap<object, { readonly owner: string; readonly previous: P | undefined; readonly hadPending: Pending<P> | undefined }>();
   /** New pages whose owner is still being worked out (opener lookups). */
   private readonly attributing = new Set<Promise<void>>();
   /** Bumped by reset(); listeners from an older generation are ignored. */
@@ -97,6 +104,10 @@ export class TabTracker<P extends TabPage = Page> {
       const runningNow = [...this.running.keys()];
       const job = this.ownerFor(page, runningNow).then((owner) => {
         if (generation !== this.generation || owner === null || page.isClosed()) return;
+        // The plugin already gave this page to a session (tabs open, a fresh tab):
+        // it is not a popup of whichever session happens to be acting.
+        if (this.claimed.has(page)) return;
+        this.guessed.set(page, { owner, previous: this.actives.get(owner), hadPending: this.pending.get(owner) });
         this.owners.set(page, owner);
         this.onOwn(page, owner);
         this.actives.set(owner, page);
@@ -141,6 +152,20 @@ export class TabTracker<P extends TabPage = Page> {
   /** Give `page` to `sessionId`. */
   own(page: P, sessionId: string): void {
     this.add(page);
+    this.claimed.add(page);
+    // The opener lookup got there first and gave it to another session: undo that.
+    const guess = this.guessed.get(page);
+    this.guessed.delete(page);
+    if (guess !== undefined && guess.owner !== sessionId) {
+      if (this.actives.get(guess.owner) === page) {
+        if (guess.previous !== undefined && !guess.previous.isClosed()) this.actives.set(guess.owner, guess.previous);
+        else this.actives.delete(guess.owner);
+      }
+      if (this.pending.get(guess.owner)?.page === page) {
+        if (guess.hadPending !== undefined) this.pending.set(guess.owner, guess.hadPending);
+        else this.pending.delete(guess.owner);
+      }
+    }
     this.owners.set(page, sessionId);
     this.onOwn(page, sessionId);
   }

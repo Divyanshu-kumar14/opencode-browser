@@ -260,6 +260,24 @@ describe("a check page that never finishes loading", () => {
     expect(text(result)).toContain("Do not click the checkbox, reload, or navigate away");
   }, 40000);
 
+  test("after a load timeout the check gets at most 5 s more, not the whole wait", async () => {
+    if (!handle) return;
+    // The default wait is 15 s; a check page that already had the whole load timeout to clear
+    // is handed over after 5 s more.
+    const own = await startBrowser({ challengeWaitMs: 15000, navigationTimeoutMs: 3000 });
+    try {
+      const started = Date.now();
+      const result = await own.session.turn(
+        { kind: "navigate", action: "goto", url: base + "hangs", screenshot: false },
+        { sessionId: "ses_short_wait" },
+      );
+      expect(result.metadata["challenge"]).toBe("blocked");
+      expect(Date.now() - started).toBeLessThan(13000); // 3 s load + 5 s wait + settle and perception
+    } finally {
+      await own.close();
+    }
+  }, 40000);
+
   test("a navigation timeout on an ordinary page is still an error, returned when the timeout ends", async () => {
     if (!handle) return;
     const started = Date.now();
@@ -278,7 +296,9 @@ describe("Turnstile widget on a normal page", () => {
     expect(result.metadata["challenge"]).toBe("blocked");
     expect(result.metadata["challengeType"]).toBe("widget");
     expect(text(result)).toContain('"Verify you are human" box that is not ticked');
-    expect(text(result)).toContain("Do not reload");
+    // The form can still be filled; only submitting and reloading are the problem.
+    expect(text(result)).toContain("You can still fill other fields");
+    expect(text(result)).toContain("do not submit the form or reload");
   }, 30000);
 
   test("a box that ticks itself is waited out", async () => {

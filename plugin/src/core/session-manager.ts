@@ -30,6 +30,7 @@ import { pageScripts } from "./page-agent.ts";
 import { Dialogs } from "./dialogs.ts";
 import { Downloads } from "./files.ts";
 import { NetworkLog } from "./network-log.ts";
+import { NavigationWatch } from "./navigation-watch.ts";
 import { SiteGuard } from "./site-guard.ts";
 import { parseSiteRules } from "./site-rules.ts";
 import { Presence } from "./presence.ts";
@@ -110,6 +111,8 @@ export class BrowserSessionManager {
   readonly sites: SiteGuard;
   /** Recent requests and console lines per tab (browse_network). */
   readonly network = new NetworkLog();
+  /** Navigations no server has answered yet, across turns. */
+  readonly navigation = new NavigationWatch();
   /** Saves downloads from every tracked tab and reports them. */
   readonly downloads: Downloads;
   /** The agent's visible presence (HUD) on the tabs it uses. */
@@ -137,6 +140,7 @@ export class BrowserSessionManager {
       this.dialogs.attach(page);
       this.downloads.attach(page);
       this.network.attach(page);
+      this.navigation.attach(page);
       this.installPageScripts(page);
     }, (page) => {
       // Only a session's own tabs are filtered; the user's are left alone.

@@ -27,3 +27,23 @@ export function isInvalidInputError(error: unknown): error is InvalidInputError 
     error.name === "InvalidInputError"
   );
 }
+
+/**
+ * A turn that did not finish within its deadline. The page state is unknown,
+ * so the agent is told to look again; the registry reports it as TURN_TIMEOUT.
+ */
+export class TurnTimeoutError extends Error {
+  readonly code = "TURN_TIMEOUT";
+  readonly hint = "take a browse_snapshot to see the page as it is now, then continue";
+
+  constructor(ms: number) {
+    super(`the browser turn did not finish in ${Math.round(ms / 1000)}s; the page state is unknown, call browse_snapshot`);
+    this.name = "TurnTimeoutError";
+  }
+}
+
+/** True for a `TurnTimeoutError`, including one from another module copy. */
+export function isTurnTimeoutError(error: unknown): error is TurnTimeoutError {
+  if (error instanceof TurnTimeoutError) return true;
+  return error instanceof Error && (error as { code?: unknown }).code === "TURN_TIMEOUT" && error.name === "TurnTimeoutError";
+}

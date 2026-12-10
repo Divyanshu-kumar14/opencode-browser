@@ -46,6 +46,8 @@ export interface SettleResult {
   readonly networkQuiet: boolean;
   readonly renderQuiet: boolean;
   readonly durationMs: number;
+  /** URL of a main-frame navigation the server has not answered yet, if any. */
+  readonly pendingNavigation: string | null;
 }
 
 /** DOM mutations since the tracker was created. */
@@ -65,6 +67,8 @@ export interface NetworkActivity {
   lastActivityAt(): number;
   /** Mutable requests started since the tracker was created. */
   requestsSeen(): number;
+  /** URL of a main-frame navigation request that has had no response yet, or null. */
+  pendingNavigation(): string | null;
   /** Set by `trackDom` before the action; settle falls back to its own when absent. */
   dom?: DomActivity;
   dispose(): void;
@@ -114,18 +118,32 @@ export function trackNetwork(page: Page): NetworkActivity {
   let active = 0;
   let seen = 0;
   let last = Date.now();
+  // Main-frame navigation requests that have had no response yet.
+  const navigations = new Map<object, string>();
 
-  const onRequest = (req: { resourceType(): string }): void => {
+  const onRequest = (req: {
+    resourceType(): string;
+    url?: () => string;
+    isNavigationRequest?: () => boolean;
+    frame?: () => unknown;
+  }): void => {
     if (!MUTABLE_RESOURCE_TYPES.has(req.resourceType())) return;
     active += 1;
     seen += 1;
     last = Date.now();
+    if (req.resourceType() === "document") {
+      const mainFrame =
+        typeof req.isNavigationRequest !== "function" ||
+        (req.isNavigationRequest() && typeof req.frame === "function" && req.frame() === page.mainFrame());
+      if (mainFrame) navigations.set(req, typeof req.url === "function" ? req.url() : "");
+    }
   };
   const onDone = (ev: {
     resourceType?: () => string;
     request?: () => { resourceType(): string } | null;
   }): void => {
     const rt = resourceTypeOf(ev);
+    navigations.delete(typeof ev.request === "function" ? (ev.request() ?? ev) : ev);
     if (rt === undefined || !MUTABLE_RESOURCE_TYPES.has(rt)) return;
     active = Math.max(0, active - 1);
     if (active === 0) last = Date.now();
@@ -139,6 +157,7 @@ export function trackNetwork(page: Page): NetworkActivity {
     activeRequests: () => active,
     lastActivityAt: () => last,
     requestsSeen: () => seen,
+    pendingNavigation: () => navigations.values().next().value ?? null,
     dispose: () => {
       page.off("request", onRequest as never);
       page.off("response", onDone as never);
@@ -284,6 +303,7 @@ export async function waitForSettled(
       networkQuiet,
       renderQuiet,
       durationMs: Date.now() - start,
+      pendingNavigation: activity.pendingNavigation(),
     };
   } finally {
     ownNetwork?.dispose();

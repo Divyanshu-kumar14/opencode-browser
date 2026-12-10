@@ -14,7 +14,8 @@
 import type { Page } from "playwright";
 import type { BrowserSessionManager } from "./session-manager.ts";
 import { execBatch, resolveLocator, type Action } from "./action-engine.ts";
-import { InvalidInputError } from "./errors.ts";
+import { InvalidInputError, TurnTimeoutError } from "./errors.ts";
+import { STALE_NAVIGATION_MS } from "./navigation-watch.ts";
 import { resolveUploadPaths } from "./files.ts";
 import * as path from "node:path";
 import { hud } from "./page-agent.ts";
@@ -32,7 +33,7 @@ import {
   type TurnSnapshot,
 } from "./turn.ts";
 import { resolveViewport, viewportSizeOf } from "./viewport.ts";
-import { checkNavigationUrl, redactUrl } from "./url-policy.ts";
+import { checkNavigationUrl, fingerprintUrl, redactUrl } from "./url-policy.ts";
 import { awaitChallenge, blockedNotice, DENIED_NOTICE, detectChallenge, HANDOFF_REASON, passedNotice } from "./challenge.ts";
 
 /** Who is asking: the OpenCode session whose tool call this turn serves. */
@@ -50,7 +51,7 @@ export interface BrowserSession {
 /** What the turn loop needs from the process browser; the manager satisfies it. */
 export type SessionHost = Pick<
   BrowserSessionManager,
-  "ensureActivePage" | "openTabFor" | "runExclusive" | "getConfig" | "getTelemetry" | "getViewport" | "tabs" | "presence" | "dialogs" | "downloads" | "sites" | "sitesReady" | "network"
+  "ensureActivePage" | "openTabFor" | "runExclusive" | "getConfig" | "getTelemetry" | "getViewport" | "tabs" | "presence" | "dialogs" | "downloads" | "sites" | "sitesReady" | "network" | "navigation"
 >;
 
 /** What one request kind's intent hands back to the shared turn sequence. */
@@ -70,6 +71,15 @@ interface Intent {
 /** Turns made without a session (direct callers, tests) share this id. */
 const UNKNOWN_SESSION = DEFAULT_SESSION;
 
+/** Longest a whole turn may take before its session is freed. */
+const TURN_DEADLINE_MS = 90_000;
+
+/** Perception budget when the tab is still waiting for a navigation to answer. */
+const PENDING_NAVIGATION_BUDGET_MS = 1000;
+
+/** How much longer a bot check is waited for after its page already hit the load timeout. */
+const LOAD_TIMEOUT_EXTRA_WAIT_MS = 5000;
+
 export class PlaywrightBrowserSession implements BrowserSession {
   /** Tabs whose bot check was already waited out (by URL), so repeat turns report it at once. */
   private readonly challengeWaited = new WeakMap<Page, string>();
@@ -80,6 +90,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
   constructor(
     private readonly manager: SessionHost,
     private readonly perceiveTab: typeof perceive = perceive,
+    private readonly options: { readonly turnDeadlineMs?: number } = {},
   ) { }
 
   activeUrl(context: TurnContext = {}): string {
@@ -94,7 +105,27 @@ export class PlaywrightBrowserSession implements BrowserSession {
    */
   turn(request: TurnRequest, context: TurnContext = {}): Promise<ToolResult> {
     const sessionId = context.sessionId ?? UNKNOWN_SESSION;
-    return this.manager.runExclusive(() => this.runTurn(request, sessionId), sessionId);
+    return this.manager.runExclusive(() => this.withDeadline(this.runTurn(request, sessionId)), sessionId);
+  }
+
+  /**
+   * A turn that has not finished by its deadline frees its session: the caller
+   * gets a typed error and the session's next call is not stuck behind it. The
+   * abandoned turn is left to finish; its cleanup still runs. The deadline is
+   * above every bound inside a turn (navigation 30 s, wait 30 s, perception 15 s).
+   */
+  private async withDeadline<T>(work: Promise<T>): Promise<T> {
+    const ms = this.options.turnDeadlineMs ?? TURN_DEADLINE_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new TurnTimeoutError(ms)), ms);
+    });
+    work.catch(() => undefined); // a late failure of an abandoned turn is not unhandled
+    try {
+      return await Promise.race([work, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -116,6 +147,16 @@ export class PlaywrightBrowserSession implements BrowserSession {
       await this.manager.sitesReady();
       // The agent is using the browser: show its presence on this tab.
       await this.manager.presence.begin(sessionId, [page]);
+      // A navigation the server has not answered for a while leaves the tab unable to run
+      // page scripts. Cancel it (the tab shows its previous page again) and say so.
+      let staleNotice: string | null = null;
+      const stale = request.kind === "navigate" ? null : this.manager.navigation.pendingFor(page, STALE_NAVIGATION_MS);
+      if (stale !== null) {
+        await this.manager.navigation.cancel(page);
+        staleNotice =
+          `${redactUrl(stale.url)} had not answered after ${Math.round(stale.ageMs / 1000)} s, so its load was cancelled; ` +
+          "this tab shows the previous page.";
+      }
       const intent = await this.intent(page, request, sessionId);
 
       // Perceive the tab that is active now, not the one the turn started on:
@@ -123,7 +164,10 @@ export class PlaywrightBrowserSession implements BrowserSession {
       // Wait until any popup it opened knows which session it belongs to.
       await this.manager.tabs.attributed();
       await this.manager.sitesReady();
-      const deadline = Date.now() + config.perceptionTimeoutMs;
+      // A tab waiting for a server cannot be read: do not spend the whole budget on it.
+      const pending = intent.settle?.pendingNavigation ?? null;
+      const budgetMs = pending === null ? config.perceptionTimeoutMs : Math.min(config.perceptionTimeoutMs, PENDING_NAVIGATION_BUDGET_MS);
+      const deadline = Date.now() + budgetMs;
       const after = this.manager.tabs.active(sessionId);
       if (after !== page || page.isClosed()) {
         target = after && !after.isClosed() ? after : await this.manager.ensureActivePage(sessionId);
@@ -140,7 +184,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
           ...new Set<Page>([page, target, ...this.manager.tabs.list(sessionId).map((tab) => tab.page)]),
         ],
         deadline,
-        budgetMs: config.perceptionTimeoutMs,
+        budgetMs,
         annotate: intent.annotate ?? true,
         fullPage: intent.fullPage ?? false,
         // Reading is a text task: no screenshot unless asked for.
@@ -155,11 +199,14 @@ export class PlaywrightBrowserSession implements BrowserSession {
         ...touched.flatMap((tab) => this.manager.sites.take(tab).map((note) => `Blocked: ${note}`)),
       ].join("\n");
       const notice =
-        [intent.notice, dialogNotes, perception.notice].filter((n): n is string => !!n).join("\n\n") || null;
+        [staleNotice, intent.notice, dialogNotes, perception.notice, pending === null ? null : pendingNotice(pending)]
+          .filter((n): n is string => !!n)
+          .join("\n\n") || null;
       const snapshot: TurnSnapshot = {
         // URLs lose query, fragment and user info: tokens live there.
         url: redactUrl(target.url()),
-        title: await target.title().catch(() => ""),
+        // A tab waiting for a server cannot answer, so its title is not asked for.
+        title: pending === null ? ((await orNullAfter(target.title().catch(() => ""), 1500)) ?? "") : "",
         tabId: this.manager.tabs.idOf(target),
         elements: perception.elements.map((el) => (el.href ? { ...el, href: redactUrl(el.href) } : el)),
         frames: perception.frames,
@@ -218,11 +265,12 @@ export class PlaywrightBrowserSession implements BrowserSession {
   }
 
   private async navigateIntent(page: Page, request: Extract<TurnRequest, { kind: "navigate" }>): Promise<Intent> {
+    let loadTimedOut = false;
     const settle = await this.withNetwork(page, async (activity) => {
-      await this.navigateTolerant(page, request.action, request.url, request.waitUntil);
+      loadTimedOut = await this.navigateTolerant(page, request.action, request.url, request.waitUntil);
       return this.settle(page, activity);
     });
-    return { settle, metadata: { action: request.action } };
+    return { settle, metadata: { action: request.action, ...(loadTimedOut ? { loadTimedOut: true } : {}) } };
   }
 
   /**
@@ -395,13 +443,17 @@ export class PlaywrightBrowserSession implements BrowserSession {
    */
   private async withChallenge(page: Page, intent: Intent, sessionId: string, mayWait = true): Promise<Intent> {
     // A click can move the session to a popup; check the tab it is on now.
+    // A tab still waiting for a server to answer cannot be probed (see PENDING_NAVIGATION_BUDGET_MS).
+    if (intent.settle?.pendingNavigation) return intent;
     await this.manager.tabs.attributed();
     const active = this.manager.tabs.active(sessionId);
     const target = active && !active.isClosed() ? active : page;
     const config = this.manager.getConfig();
     const url = target.url();
     const waited = this.challengeWaited.get(target) === url;
-    const waitMs = mayWait && !waited ? config.challengeWaitMs : 0;
+    // A check page that already had the whole load timeout to clear gets a short extra wait.
+    const fullWait = intent.metadata?.["loadTimedOut"] === true ? Math.min(config.challengeWaitMs, LOAD_TIMEOUT_EXTRA_WAIT_MS) : config.challengeWaitMs;
+    const waitMs = mayWait && !waited ? fullWait : 0;
     const outcome = await awaitChallenge(target, waitMs, () => waitForSettled(target, {
       maxTimeoutMs: config.settleMaxTimeoutMs,
       quietWindowMs: config.settleQuietWindowMs,
@@ -442,7 +494,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
         const active = tabs.active(sessionId);
         const lines = await Promise.all(
           tabs.list(sessionId).map(async ({ pageId, page: tab, url }) => {
-            const title = await tab.title().catch(() => "");
+            const title = (await orNullAfter(tab.title().catch(() => ""), 1500)) ?? "";
             return `${tab === active ? "*" : " "} ${pageId} ${redactUrl(url)}${title ? ` — ${title}` : ""}`;
           }),
         );
@@ -522,7 +574,8 @@ export class PlaywrightBrowserSession implements BrowserSession {
     const config = this.manager.getConfig();
     if (request.approvedUrl !== undefined) {
       const now = redactUrl(page.url());
-      if (now !== request.approvedUrl) {
+      const hashChanged = request.approvedHash !== undefined && fingerprintUrl(page.url()) !== request.approvedHash;
+      if (now !== request.approvedUrl || hashChanged) {
         throw new Error(
           `page changed since browse_eval was approved (approved ${request.approvedUrl}, now ${now}); retry`,
         );
@@ -643,17 +696,40 @@ export class PlaywrightBrowserSession implements BrowserSession {
     action: "goto" | "back" | "forward" | "reload",
     url: string | undefined,
     waitUntil: "load" | "domcontentloaded" | "networkidle" | undefined,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       await this.navigate(page, action, url, waitUntil);
+      return false;
     } catch (error) {
       if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
       const check = await orNullAfter(detectChallenge(page), 1500);
       if (check === null || check === undefined) throw error;
+      return true;
     }
   }
 
+  /**
+   * `navigateOnce`, and when it times out against a server that has not answered,
+   * cancel that load: Playwright leaves it running, and the tab could not run
+   * page scripts until the server let go.
+   */
   private async navigate(
+    page: Page,
+    action: "goto" | "back" | "forward" | "reload",
+    url: string | undefined,
+    waitUntil: "load" | "domcontentloaded" | "networkidle" | undefined,
+  ): Promise<void> {
+    try {
+      await this.navigateOnce(page, action, url, waitUntil);
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError" && this.manager.navigation.pendingFor(page) !== null) {
+        await this.manager.navigation.cancel(page);
+      }
+      throw error;
+    }
+  }
+
+  private async navigateOnce(
     page: Page,
     action: "goto" | "back" | "forward" | "reload",
     url: string | undefined,
@@ -714,4 +790,12 @@ function orNullAfter<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return Promise.race([promise, deadline]).finally(() => {
     if (timer !== undefined) clearTimeout(timer);
   });
+}
+
+/** What the agent is told when a navigation has had no answer from the server. */
+function pendingNotice(url: string): string {
+  return (
+    `The tab is still loading ${redactUrl(url)}: the server has not answered yet, so the page cannot be read. ` +
+    "Do not click or reload; call browse_wait for the page to appear, then browse_snapshot."
+  );
 }

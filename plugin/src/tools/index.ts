@@ -28,7 +28,7 @@ import * as networkTool from "./network.ts";
 import * as evaluateTool from "./evaluate.ts";
 import type { ToolCallContext, ToolDeps } from "./types.ts";
 import { isPassthrough } from "./passthrough.ts";
-import { isInvalidInputError } from "../core/errors.ts";
+import { isInvalidInputError, isTurnTimeoutError } from "../core/errors.ts";
 
 interface AnyTool {
   readonly name: string;
@@ -217,6 +217,12 @@ export function registerBrowserTools(
           return { content: result.content, metadata: result.metadata };
         } catch (error) {
           if (isToolError(error) || isPassthrough(error)) throw error;
+          if (isTurnTimeoutError(error)) {
+            throw new ToolError({
+              message: error.message,
+              metadata: { code: "TURN_TIMEOUT", hint: error.hint },
+            });
+          }
           if (isInvalidInputError(error)) {
             throw new ToolError({
               message: error.message,

@@ -33,7 +33,7 @@ type HudMethod = "updateStatus" | "moveCursor" | "showClickRipple" | "setPresent
  * page.evaluate until the navigation settles, which can take minutes. HUD
  * calls run in every turn's cleanup, so they must never wait on that.
  */
-const HUD_CALL_TIMEOUT_MS = 2000;
+const HUD_CALL_TIMEOUT_MS = 500;
 
 function callHud(page: Evaluator, method: HudMethod, args: readonly unknown[]): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;

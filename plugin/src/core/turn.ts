@@ -94,6 +94,8 @@ type TurnVariants =
      * the expression on any other page.
      */
     readonly approvedUrl?: string;
+    /** Fingerprint of the full URL approved, so a page that changed only its query string is refused. */
+    readonly approvedHash?: string;
   };
 
 export type ToolContentPart =

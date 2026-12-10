@@ -131,6 +131,17 @@ export async function targetCenter(
 }
 
 export async function execAction(page: Page, action: Action): Promise<void> {
+  // A selector that matches nothing fails at once. Otherwise every step below
+  // waits the full action timeout for an element that is not on the page.
+  if (action.selector !== undefined && action.elementId === undefined) {
+    const matches = await page.locator(action.selector).count().catch(() => 0);
+    if (matches === 0) {
+      throw new InvalidInputError(
+        `no element matches "${short(action.selector)}" on this page`,
+        "take a browse_snapshot and use an elementId from the element map",
+      );
+    }
+  }
   const center = await targetCenter(page, action);
   const loc = await resolveLocator(page, action);
   const label =
@@ -143,26 +154,28 @@ export async function execAction(page: Page, action: Action): Promise<void> {
     case "click": {
       if (center) await hud.cursor(page, center.x, center.y);
       if (loc) {
-        await loc.click();
+        // noWaitAfter: a link to a server that never answers must not turn a
+        // click that worked into a timeout error; settle reports the pending page.
+        await loc.click({ noWaitAfter: true });
       } else if (center) {
         await page.mouse.click(center.x, center.y);
       }
-      if (center) await hud.ripple(page, center.x, center.y);
+      if (center) void hud.ripple(page, center.x, center.y);
       break;
     }
     case "double_click": {
       if (center) await hud.cursor(page, center.x, center.y);
-      if (loc) await loc.dblclick();
+      if (loc) await loc.dblclick({ noWaitAfter: true });
       else if (center) await page.mouse.dblclick(center.x, center.y);
-      if (center) await hud.ripple(page, center.x, center.y);
+      if (center) void hud.ripple(page, center.x, center.y);
       break;
     }
     case "right_click": {
       if (center) await hud.cursor(page, center.x, center.y);
-      if (loc) await loc.click({ button: "right" });
+      if (loc) await loc.click({ button: "right", noWaitAfter: true });
       else if (center)
         await page.mouse.click(center.x, center.y, { button: "right" });
-      if (center) await hud.ripple(page, center.x, center.y);
+      if (center) void hud.ripple(page, center.x, center.y);
       break;
     }
     case "type": {
@@ -273,7 +286,7 @@ export async function execAction(page: Page, action: Action): Promise<void> {
       await page.mouse.down();
       await page.mouse.move(action.toX, action.toY, { steps: 12 });
       await page.mouse.up();
-      await hud.ripple(page, action.toX, action.toY);
+      void hud.ripple(page, action.toX, action.toY);
       break;
     }
     case "wait": {

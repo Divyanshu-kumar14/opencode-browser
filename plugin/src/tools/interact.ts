@@ -24,7 +24,7 @@ const ActionShape = z.object({
   key: z.string().optional().describe("Key for press_key, e.g. Enter, Escape, Tab"),
   pressEnter: z.boolean().optional().default(false).describe("Press Enter after typing"),
   scrollDirection: z.enum(["up", "down", "left", "right"]).optional(),
-  scrollAmount: z.number().optional().describe("Scroll pixels"),
+  scrollAmount: z.number().min(-10000).max(10000).optional().describe("Scroll pixels (at most 10000 either way)"),
   toX: z.number().optional().describe("Drag end x (viewport CSS px, required for drag)"),
   toY: z.number().optional().describe("Drag end y (viewport CSS px, required for drag)"),
 }).strict();

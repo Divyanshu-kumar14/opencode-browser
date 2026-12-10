@@ -6,11 +6,21 @@
  *     userinfo before a URL is stored in telemetry or shown in a prompt.
  */
 
+import * as crypto from "node:crypto";
 import { InvalidInputError } from "./errors.ts";
 import { sanitizePageText } from "../utils/formatter.ts";
 
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "about:"]);
 const ECHO_MAX = 200;
+
+/**
+ * An opaque fingerprint of the whole URL, query string included. It lets a
+ * check tell two pages apart that `redactUrl` shows as the same, without ever
+ * putting the query string (where tokens live) in front of anyone.
+ */
+export function fingerprintUrl(raw: string): string {
+  return crypto.createHash("sha256").update(raw).digest("hex").slice(0, 16);
+}
 
 /** `raw` without its query string, fragment, and userinfo. */
 export function redactUrl(raw: string): string {

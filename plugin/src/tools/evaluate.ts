@@ -10,7 +10,7 @@ import type { PermissionDomain } from "@opencode/plugin/promise/permission";
 import type { Registration } from "@opencode/plugin/promise/registration";
 import { z } from "zod";
 import type { ToolResult } from "../core/turn.ts";
-import { redactUrl } from "../core/url-policy.ts";
+import { fingerprintUrl, redactUrl } from "../core/url-policy.ts";
 import { markPassthrough } from "./passthrough.ts";
 import { screenshotField, turnContext, type ToolCallContext, type ToolDeps } from "./types.ts";
 
@@ -43,7 +43,8 @@ export async function execute(
   }
   // Ask before anything runs, naming the page the expression will run on.
   // This stays outside the turn lock: a pending prompt never blocks others.
-  const url = redactUrl(deps.session.activeUrl(turnContext(context)));
+  const fullUrl = deps.session.activeUrl(turnContext(context));
+  const url = redactUrl(fullUrl);
   try {
     await deps.permission.assert({
       sessionID: context.sessionID as never,
@@ -58,7 +59,7 @@ export async function execute(
     throw error;
   }
   return deps.session.turn(
-    { kind: "evaluate", expression: input.expression, approvedUrl: url, screenshot: input.screenshot },
+    { kind: "evaluate", expression: input.expression, approvedUrl: url, approvedHash: fingerprintUrl(fullUrl), screenshot: input.screenshot },
     turnContext(context),
   );
 }

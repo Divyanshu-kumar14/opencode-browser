@@ -35,6 +35,7 @@ export const HANDOFF_REASON: Record<"interstitial" | "widget", string> = {
 };
 
 const POLL_MS = 400;
+const DETECT_BOUND_MS = 1500;
 const TURNSTILE_HOST = "challenges.cloudflare.com";
 
 /**
@@ -42,6 +43,19 @@ const TURNSTILE_HOST = "challenges.cloudflare.com";
  * context; that reads as no check here and is retried by the caller's poll.
  */
 export async function detectChallenge(page: Page): Promise<ChallengeKind | null> {
+  // A tab with a pending navigation cannot run page scripts until it settles.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), DETECT_BOUND_MS);
+  });
+  try {
+    return await Promise.race([detectUnbounded(page), bound]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function detectUnbounded(page: Page): Promise<ChallengeKind | null> {
   if (page.isClosed()) return null;
   // Serialized into the page: must stay self-contained.
   const probe = await page
@@ -151,7 +165,7 @@ export function blockedNotice(challenge: "interstitial" | "widget", waitedMs: nu
       : [
         `This page has a Cloudflare "Verify you are human" box that is not ticked` +
         (seconds > 0 ? ` after ${seconds}s.` : "."),
-        "It is in a frame you cannot act on, and you must not try. Do not reload: what you typed would be lost and the check starts over.",
+        "It is in a frame you cannot act on, and you must not try. You can still fill other fields on this page, but do not submit the form or reload until the user ticks the box.",
       ];
   if (visible) {
     lines.push(

@@ -11,6 +11,7 @@ import { Dialogs } from "../src/core/dialogs.ts";
 import { Downloads } from "../src/core/files.ts";
 import { SiteGuard } from "../src/core/site-guard.ts";
 import { NetworkLog } from "../src/core/network-log.ts";
+import { NavigationWatch } from "../src/core/navigation-watch.ts";
 import { parseSiteRules } from "../src/core/site-rules.ts";
 import { Presence, THINKING } from "../src/core/presence.ts";
 import { TabTracker } from "../src/core/tab-tracker.ts";
@@ -78,6 +79,7 @@ function host(main: Tab, presence = new Presence({ timeoutMs: 30000 }), screensh
     sites: new SiteGuard(parseSiteRules("", "")),
     sitesReady: async () => undefined,
     network: new NetworkLog(),
+    navigation: new NavigationWatch(),
     tabs,
   };
   return { host: fake as unknown as SessionHost, open: (p: Tab) => onPage(p) };

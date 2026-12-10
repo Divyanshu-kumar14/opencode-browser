@@ -350,7 +350,8 @@ describe("handler -> TurnRequest mapping", () => {
     const { session, tools } = register();
     await tools.get("eval")!.execute({ expression: "document.title" });
     expect(session.requests).toEqual([
-      { kind: "evaluate", expression: "document.title", approvedUrl: "about:blank" },
+      // approvedHash is sha256("about:blank") cut to 16 hex digits.
+      { kind: "evaluate", expression: "document.title", approvedUrl: "about:blank", approvedHash: "4fa72d735a519ee1" },
     ]);
   });
 });

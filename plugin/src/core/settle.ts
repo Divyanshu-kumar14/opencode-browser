@@ -1,20 +1,27 @@
 /**
  * Deterministic post-action settling.
  *
- * `waitForSettled(page)` waits for:
- *   1. 50 ms so synchronous click/input handlers can kick off state updates /
- *      fetch calls,
- *   2. in-flight mutable network requests (fetch / xhr / document) to reach 0
- *      for quietWindowMs (default 250 ms) or until maxTimeoutMs (default 2500 ms),
- *   3. 2 consecutive requestAnimationFrame ticks + a MutationObserver quiet
- *      window (default 250 ms) so React / Next.js re-renders finish painting.
- *      This step is bounded at quietWindowMs + 500 ms even when the page never
- *      fires an animation frame.
+ * `waitForSettled(page)` returns once the page has stopped reacting to the
+ * action. It waits for ALL of these at once, polling every 25 ms:
+ *   1. 50 ms, so synchronous click/input handlers can start their work;
+ *   2. no mutable request (fetch / xhr / document) in flight, and the network
+ *      quiet for a while: `quietWindowMs` (default 250 ms) if any request was
+ *      seen since the action started, else only `idleWindowMs` (default 120 ms);
+ *   3. the DOM quiet for a while: `quietWindowMs` if any mutation was seen
+ *      since the action started, else only `idleWindowMs`;
+ *   4. two animation frames, checked once at the end.
+ * A page that never reacts is therefore settled in about 120 ms, while a page
+ * that re-renders in steps keeps the full quiet window after its last change.
  *
- * Requests start *during the action*, before `waitForSettled` is called. To see
- * them, create the activity tracker before executing the action and pass it in:
+ * A page that never stops changing (a ticker, a carousel) is given up on after
+ * `quietWindowMs + 350` ms and reported as not settled; a request that never
+ * finishes is waited for until `maxTimeoutMs` (default 2500 ms).
+ *
+ * Requests and mutations start *during the action*, before `waitForSettled` is
+ * called. To see them, create the trackers before the action and pass them in:
  *
  *   const activity = trackNetwork(page);
+ *   activity.dom = await trackDom(page);
  *   try { await execBatch(...); await waitForSettled(page, { activity }); }
  *   finally { activity.dispose(); }
  *
@@ -23,11 +30,14 @@
  */
 
 import type { Page } from "playwright";
+import { HUD_TAG } from "./som.ts";
 
 export interface SettleOptions {
   readonly maxTimeoutMs?: number; // default 2500
-  readonly quietWindowMs?: number; // default 250 (network quiet)
-  /** Tracker created before the action, so in-flight requests are not missed. */
+  readonly quietWindowMs?: number; // default 250 (after a reaction)
+  /** Quiet time for a page that has not reacted at all (default 120, never above quietWindowMs). */
+  readonly idleWindowMs?: number;
+  /** Trackers created before the action, so its requests and mutations are seen. */
   readonly activity?: NetworkActivity;
 }
 
@@ -38,17 +48,50 @@ export interface SettleResult {
   readonly durationMs: number;
 }
 
+/** DOM mutations since the tracker was created. */
+export interface DomActivity {
+  /**
+   * Mutations seen and the time since the last one. A document that was
+   * replaced (a navigation) or a page that does not answer counts as a
+   * mutation just now, and the new document is observed from here on.
+   */
+  read(): Promise<{ readonly n: number; readonly sinceLastMs: number }>;
+  dispose(): void;
+}
+
 /** Live view of mutable network activity for one page. */
 export interface NetworkActivity {
   activeRequests(): number;
   lastActivityAt(): number;
+  /** Mutable requests started since the tracker was created. */
+  requestsSeen(): number;
+  /** Set by `trackDom` before the action; settle falls back to its own when absent. */
+  dom?: DomActivity;
   dispose(): void;
 }
 
+const DEFAULT_IDLE_WINDOW_MS = 120;
+const MIN_WAIT_MS = 50;
+const POLL_MS = 25;
+/** Longest one page call may take inside the settle loop. */
+const CALL_BOUND_MS = 300;
 const MUTABLE_RESOURCE_TYPES = new Set(["fetch", "xhr", "document"]);
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** `promise`'s value, or null when it has not settled within `ms`. */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 function resourceTypeOf(value: {
@@ -69,11 +112,13 @@ function resourceTypeOf(value: {
  */
 export function trackNetwork(page: Page): NetworkActivity {
   let active = 0;
+  let seen = 0;
   let last = Date.now();
 
   const onRequest = (req: { resourceType(): string }): void => {
     if (!MUTABLE_RESOURCE_TYPES.has(req.resourceType())) return;
     active += 1;
+    seen += 1;
     last = Date.now();
   };
   const onDone = (ev: {
@@ -90,15 +135,100 @@ export function trackNetwork(page: Page): NetworkActivity {
   page.on("response", onDone as never);
   page.on("requestfailed", onDone as never);
 
-  return {
+  const activity: NetworkActivity = {
     activeRequests: () => active,
     lastActivityAt: () => last,
+    requestsSeen: () => seen,
     dispose: () => {
       page.off("request", onRequest as never);
       page.off("response", onDone as never);
       page.off("requestfailed", onDone as never);
+      activity.dom?.dispose();
     },
   };
+  return activity;
+}
+
+/**
+ * Start counting DOM mutations now (the agent's own HUD is ignored). Call this
+ * **before** the action. The page calls are bounded, so a tab with a pending
+ * navigation, which cannot run page scripts, cannot stall it: it then reports
+ * "mutated just now", which keeps the full quiet window.
+ */
+export async function trackDom(page: Page): Promise<DomActivity> {
+  // Page-side code is serialized, so each function is fully self-contained.
+  const install = (hudTag: string): void => {
+    const g = globalThis as unknown as Record<string, any>;
+    const root = g.document && g.document.documentElement;
+    if (!root) return;
+    if (g.__ocDom && g.__ocDom.observer) g.__ocDom.observer.disconnect();
+    const state: { n: number; last: number; observer: any } = {
+      n: 0,
+      last: performance.now(),
+      observer: null,
+    };
+    state.observer = new g.MutationObserver((records: { target: unknown }[]) => {
+      const hud = g.document.querySelector(hudTag);
+      for (const record of records) {
+        if (hud && (record.target === hud || (hud.contains && hud.contains(record.target as never)))) continue;
+        state.n += 1;
+        state.last = performance.now();
+        return;
+      }
+    });
+    state.observer.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+    g.__ocDom = state;
+  };
+  const read = (): { n: number; sinceLastMs: number } | null => {
+    const g = globalThis as unknown as Record<string, any>;
+    const state = g.__ocDom;
+    return state ? { n: state.n, sinceLastMs: performance.now() - state.last } : null;
+  };
+
+  const installed = await within(page.evaluate(install, HUD_TAG).then(() => true, () => false), 500);
+  // `reacted` stays set once a replaced document was seen: it is a reaction.
+  let reacted = installed !== true;
+  let disposed = false;
+
+  return {
+    read: async () => {
+      const state = disposed ? null : await within(page.evaluate(read).catch(() => null), CALL_BOUND_MS);
+      if (state) return { n: reacted ? Math.max(state.n, 1) : state.n, sinceLastMs: state.sinceLastMs };
+      // The document was replaced, or the page did not answer: a reaction just now.
+      reacted = true;
+      if (!disposed) await within(page.evaluate(install, HUD_TAG).catch(() => undefined), CALL_BOUND_MS);
+      return { n: 1, sinceLastMs: 0 };
+    },
+    dispose: () => {
+      disposed = true;
+      void page
+        .evaluate(() => {
+          const g = globalThis as unknown as Record<string, any>;
+          if (g.__ocDom && g.__ocDom.observer) g.__ocDom.observer.disconnect();
+          delete g.__ocDom;
+        })
+        .catch(() => undefined);
+    },
+  };
+}
+
+/** Two animation frames have passed (false when the page cannot answer). */
+function twoFrames(page: Page): Promise<boolean> {
+  return page
+    .evaluate(
+      () =>
+        new Promise<boolean>((resolve) => {
+          const w = globalThis as unknown as Record<string, any>;
+          let frames = 0;
+          const tick = (): void => {
+            frames += 1;
+            if (frames >= 2) resolve(true);
+            else w.requestAnimationFrame(tick);
+          };
+          w.requestAnimationFrame(tick);
+        }),
+    )
+    .catch(() => false);
 }
 
 export async function waitForSettled(
@@ -107,96 +237,56 @@ export async function waitForSettled(
 ): Promise<SettleResult> {
   const maxTimeoutMs = options.maxTimeoutMs ?? 2500;
   const quietWindowMs = options.quietWindowMs ?? 250;
+  const idleWindowMs = Math.min(options.idleWindowMs ?? DEFAULT_IDLE_WINDOW_MS, quietWindowMs);
   const start = Date.now();
 
-  // Callers that ran an action pass a tracker created before it. Standalone
-  // callers start one here; it cannot see requests that are already in flight.
-  const own = options.activity === undefined ? trackNetwork(page) : null;
-  const activity = options.activity ?? own!;
+  // Callers that ran an action pass trackers created before it. Standalone
+  // callers start their own; they cannot see what is already in flight.
+  const ownNetwork = options.activity === undefined ? trackNetwork(page) : null;
+  const activity = options.activity ?? ownNetwork!;
+  const ownDom = activity.dom === undefined ? await trackDom(page) : null;
+  const dom = activity.dom ?? ownDom!;
+  const hardDeadline = start + maxTimeoutMs;
+  // When only the DOM keeps changing, stop waiting for it after this long.
+  const busyDeadline = start + quietWindowMs + 350;
 
   try {
-    // 1) Let synchronous handlers kick off state updates / fetches.
-    await sleep(50);
+    await sleep(MIN_WAIT_MS);
 
-    // 2) Network quiet: active mutable requests reach 0 for quietWindowMs.
     let networkQuiet = false;
-    const networkDeadline = start + maxTimeoutMs;
-    while (Date.now() < networkDeadline) {
-      if (
-        activity.activeRequests() === 0 &&
-        Date.now() - activity.lastActivityAt() >= quietWindowMs
-      ) {
-        networkQuiet = true;
-        break;
-      }
-      await sleep(50);
+    let domQuiet = false;
+    for (; ;) {
+      const now = Date.now();
+      // After a reaction the quiet time runs from its last request or mutation.
+      // A page that has not reacted must stay quiet for the idle window after
+      // the action ended: the trackers started before the action, which can
+      // take longer than the window.
+      const reactedNetwork = activity.requestsSeen() > 0;
+      const netQuietFor = reactedNetwork ? now - activity.lastActivityAt() : now - start;
+      networkQuiet = activity.activeRequests() === 0 && netQuietFor >= (reactedNetwork ? quietWindowMs : idleWindowMs);
+      const seen = await dom.read();
+      const domQuietFor = seen.n > 0 ? seen.sinceLastMs : Math.min(seen.sinceLastMs, now - start);
+      domQuiet = domQuietFor >= (seen.n > 0 ? quietWindowMs : idleWindowMs);
+      if (networkQuiet && domQuiet) break;
+      if (now >= hardDeadline) break;
+      if (networkQuiet && now >= busyDeadline) break;
+      await sleep(POLL_MS);
     }
 
-    // 3) In-page: 2 consecutive rAFs, then a MutationObserver quiet window.
     // A navigation can destroy the context mid-evaluate; that only means the
-    // render state is unknown, never that the completed action failed.
-    // The page-side hard timer is armed before the first rAF, so a page whose
-    // rAF never fires (background tab, stubbed rAF) still resolves false. The
-    // host-side race bounds the evaluate itself.
-    const renderCheck = page
-      .evaluate<boolean, number>((quietMs: number) => {
-        const w = globalThis as unknown as Record<string, any>;
-        return new Promise<boolean>((resolve) => {
-          let quietTimer: ReturnType<typeof setTimeout> | null = null;
-          let observer: { disconnect(): void } | null = null;
-          let done = false;
-          const finish = (value: boolean): void => {
-            if (done) return;
-            done = true;
-            observer?.disconnect();
-            if (quietTimer !== null) clearTimeout(quietTimer);
-            clearTimeout(hardTimer);
-            resolve(value);
-          };
-          // Hard fallback so a continuously-mutating page (or one with no
-          // animation frames) cannot wedge settle.
-          const hardTimer = setTimeout(() => finish(false), quietMs + 300);
-          let rafs = 0;
-          const nextRAF = (): void => {
-            w.requestAnimationFrame(() => {
-              if (done) return;
-              rafs += 1;
-              if (rafs < 2) {
-                nextRAF();
-                return;
-              }
-              // MutationObserver quiet window after 2 rAFs. The timer starts
-              // armed: a page that never mutates is settled, not timed out.
-              const mo = new w.MutationObserver(() => {
-                if (quietTimer !== null) clearTimeout(quietTimer);
-                quietTimer = setTimeout(() => finish(true), quietMs);
-              });
-              observer = mo;
-              mo.observe(w.document.documentElement, {
-                childList: true,
-                subtree: true,
-                attributes: true,
-              });
-              quietTimer = setTimeout(() => finish(true), quietMs);
-            });
-          };
-          nextRAF();
-        });
-      }, quietWindowMs)
-      .catch(() => false);
-    const renderQuiet = await Promise.race([
-      renderCheck,
-      sleep(quietWindowMs + 300 + 200).then(() => false),
-    ]);
+    // render state is unknown, never that the completed action failed. A page
+    // whose animation frames never fire (stubbed, hidden) cannot wedge settle.
+    const frames = await Promise.race([twoFrames(page), sleep(CALL_BOUND_MS).then(() => false)]);
+    const renderQuiet = domQuiet && frames;
 
-    const durationMs = Date.now() - start;
     return {
       settled: networkQuiet && renderQuiet,
       networkQuiet,
       renderQuiet,
-      durationMs,
+      durationMs: Date.now() - start,
     };
   } finally {
-    own?.dispose();
+    ownNetwork?.dispose();
+    ownDom?.dispose();
   }
 }

@@ -257,7 +257,8 @@ rules intercept requests, they turn off the HTTP cache for agent tabs, and only 
 | Variable | Default | Description |
 |---|---|---|
 | `OPENCODE_BROWSER_SETTLE_MAX_TIMEOUT_MS` | `2500` | Longest settle after an action. |
-| `OPENCODE_BROWSER_SETTLE_QUIET_WINDOW_MS` | `250` | How long the network must be quiet to count as settled. |
+| `OPENCODE_BROWSER_SETTLE_QUIET_WINDOW_MS` | `250` | How long the page must stay quiet after it reacted to an action (requests, DOM changes) to count as settled. |
+| `OPENCODE_BROWSER_SETTLE_IDLE_WINDOW_MS` | `120` | Quiet time that settles a page that has not reacted to the action at all. `250` restores the old, slower behaviour for such pages. |
 | `OPENCODE_BROWSER_NAVIGATION_TIMEOUT_MS` | `30000` | Navigation timeout. |
 | `OPENCODE_BROWSER_EVAL_TIMEOUT_MS` | `30000` | `browse_eval` deadline; a blocking script is terminated. |
 | `OPENCODE_BROWSER_EVAL_PROMPT` | `1` | Turn `browser_eval`'s default "allow" into a prompt. `0` leaves it to your permission rules. |

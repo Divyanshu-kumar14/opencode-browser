@@ -58,8 +58,14 @@ export interface ResolvedConfig {
   readonly maxTelemetry: number;
   /** waitForSettled hard deadline (default 2500 ms). */
   readonly settleMaxTimeoutMs: number;
-  /** waitForSettled quiet window (default 250 ms). */
+  /** waitForSettled quiet window after the page reacted (default 250 ms). */
   readonly settleQuietWindowMs: number;
+  /**
+   * Quiet time that settles a page that has not reacted to the action at all
+   * (OPENCODE_BROWSER_SETTLE_IDLE_WINDOW_MS, default 120 ms; 250 restores the old
+   * behaviour for such pages).
+   */
+  readonly settleIdleWindowMs: number;
   /** Navigation timeout (default 30000 ms). */
   readonly navigationTimeoutMs: number;
   /** Directory for saved screenshot PNGs. */
@@ -153,6 +159,7 @@ export function loadConfig(): ResolvedConfig {
     maxTelemetry: envNum("OPENCODE_BROWSER_MAX_TELEMETRY", 200),
     settleMaxTimeoutMs: envNum("OPENCODE_BROWSER_SETTLE_MAX_TIMEOUT_MS", 2500),
     settleQuietWindowMs: envNum("OPENCODE_BROWSER_SETTLE_QUIET_WINDOW_MS", 250),
+    settleIdleWindowMs: Math.max(0, envNum("OPENCODE_BROWSER_SETTLE_IDLE_WINDOW_MS", 120)),
     navigationTimeoutMs: envNum("OPENCODE_BROWSER_NAVIGATION_TIMEOUT_MS", 30000),
     // Temporary by default: screenshots are per-turn artifacts, not state.
     // The OS clears the temp directory on reboot.

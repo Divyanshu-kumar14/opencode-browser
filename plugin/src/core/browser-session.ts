@@ -23,7 +23,7 @@ import { DEFAULT_SESSION } from "./tab-tracker.ts";
 import { paginate, readPage } from "./read.ts";
 import { waitFor } from "./wait.ts";
 import { inspectElement } from "./inspect.ts";
-import { waitForSettled, trackNetwork, type NetworkActivity, type SettleResult } from "./settle.ts";
+import { waitForSettled, trackDom, trackNetwork, type NetworkActivity, type SettleResult } from "./settle.ts";
 import {
   formatTurn,
   type ToolResult,
@@ -405,6 +405,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
     const outcome = await awaitChallenge(target, waitMs, () => waitForSettled(target, {
       maxTimeoutMs: config.settleMaxTimeoutMs,
       quietWindowMs: config.settleQuietWindowMs,
+      idleWindowMs: config.settleIdleWindowMs,
     }));
     if (outcome.kind === "none") {
       this.challengeWaited.delete(target);
@@ -622,6 +623,8 @@ export class PlaywrightBrowserSession implements BrowserSession {
     run: (activity: NetworkActivity) => Promise<T>,
   ): Promise<T> {
     const activity = trackNetwork(page);
+    // Mutations are counted from before the action, so its synchronous reaction is seen.
+    activity.dom = await trackDom(page);
     try {
       return await run(activity);
     } finally {
@@ -696,6 +699,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
     return waitForSettled(page, {
       maxTimeoutMs: config.settleMaxTimeoutMs,
       quietWindowMs: config.settleQuietWindowMs,
+      idleWindowMs: config.settleIdleWindowMs,
       activity,
     });
   }

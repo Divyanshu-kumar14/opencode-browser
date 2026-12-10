@@ -53,6 +53,8 @@ export const AGENT_HUD_SCRIPT = (() => {
   host.style.visibility = "hidden";
   let present = false;
   let handingOff = false;
+  // Where the cursor is, when it will have arrived, and which side Stop is on.
+  let lastX = 0, lastY = 0, arriveAt = 0, stopLeft = false;
   let stop = fresh;
   const mount = () => {
     const root = document.documentElement;
@@ -66,25 +68,27 @@ export const AGENT_HUD_SCRIPT = (() => {
   const shadow = host.attachShadow({ mode: "open" });
 
   const css = [
-    ":host { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 2147483647; pointer-events: none; }",
-    ".pill { position: fixed; bottom: 24px; left: 50%; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: rgba(20, 20, 20, 0.75); color: #fff; border: 1px solid rgba(255,255,255,0.35); backdrop-filter: blur(8px); font: 600 12px/1.2 system-ui, sans-serif; box-shadow: 0 4px 12px rgba(0,0,0,0.35); pointer-events: none; opacity: 0; transition: opacity 120ms ease, transform 120ms ease; transform: translate3d(-50%, 10px, 0); }",
+    ":host { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 2147483647; pointer-events: none; --ease-out: cubic-bezier(0.23, 1, 0.32, 1); }",
+    ".pill { position: fixed; bottom: 24px; left: 50%; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: rgba(20, 20, 20, 0.88); color: #fff; border: 1px solid rgba(255,255,255,0.35); font: 600 12px/1.2 system-ui, sans-serif; box-shadow: 0 4px 12px rgba(0,0,0,0.35); pointer-events: none; opacity: 0; transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out); transform: translate3d(-50%, 10px, 0); }",
     ".pill.visible { opacity: 1; transform: translate3d(-50%, 0, 0); }",
     ".pill .dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 6px #22c55e; animation: ocPulse 1.2s infinite; }",
     "@keyframes ocPulse { 0%,100%{opacity:1} 50%{opacity:0.45} }",
-    ".cursor { position: fixed; left: 0; top: 0; z-index: 2147483647; pointer-events: none; width: 20px; height: 20px; opacity: 0; transform-origin: 4px 6px; transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }",
+    ".cursor { position: fixed; left: 0; top: 0; z-index: 2147483647; pointer-events: none; width: 20px; height: 20px; opacity: 0; transform-origin: 4px 6px; transition: transform 160ms var(--ease-out), opacity 120ms var(--ease-out); }",
     ".cursor.active { opacity: 1; }",
     // A dark outline keeps the white pointer visible on light pages.
     ".cursor svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000) drop-shadow(0 1px 2px rgba(0,0,0,0.5)); }",
-    ".ripple { position: fixed; z-index: 2147483647; pointer-events: none; border: 2px solid rgba(59, 130, 246, 0.6); border-radius: 50%; transform: translate3d(-50%, -50%, 0) scale(0); opacity: 0; animation: ocRipple 500ms ease-out forwards; }",
-    "@keyframes ocRipple { to { transform: translate3d(-50%, -50%, 0) scale(2.6); opacity: 0; } }",
-    ".stop { position: fixed; right: 20px; bottom: 20px; width: 44px; height: 44px; padding: 0; border-radius: 50%; border: 2px solid rgba(255,255,255,0.9); background: #dc2626; box-shadow: 0 4px 12px rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; cursor: pointer; pointer-events: auto; transition: transform 120ms ease, background 120ms ease; }",
-    ".stop.left { right: auto; left: 20px; }",
-    ".stop:hover { background: #b91c1c; transform: scale(1.06); }",
+    ".ripple { position: fixed; z-index: 2147483647; pointer-events: none; width: 28px; height: 28px; border: 2px solid rgba(59, 130, 246, 0.7); border-radius: 50%; transform: translate3d(-50%, -50%, 0) scale(0.3); opacity: 0; animation: ocRipple 420ms var(--ease-out); }",
+    "@keyframes ocRipple { from { transform: translate3d(-50%, -50%, 0) scale(0.3); opacity: 0.8; } to { transform: translate3d(-50%, -50%, 0) scale(1.8); opacity: 0; } }",
+    ".stop { position: fixed; right: 20px; bottom: 20px; width: 44px; height: 44px; padding: 0; border-radius: 50%; border: 2px solid rgba(255,255,255,0.9); background: #dc2626; box-shadow: 0 4px 12px rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; cursor: pointer; pointer-events: auto; translate: 0 0; scale: 1; transition: translate 200ms var(--ease-out), scale 140ms var(--ease-out), background 120ms ease; }",
+    ".stop.moving { pointer-events: none; }",
+    "@media (hover: hover) and (pointer: fine) { .stop:hover { background: #b91c1c; scale: 1.06; } }",
+    ".stop:active { scale: 0.95; }",
     ".stop .square { width: 14px; height: 14px; border-radius: 2px; background: #fff; }",
-    ".handoff { position: fixed; bottom: 24px; left: 50%; max-width: min(560px, calc(100% - 48px)); transform: translate3d(-50%, 0, 0); display: none; align-items: center; gap: 10px; padding: 10px 16px; border-radius: 12px; background: rgba(120, 53, 15, 0.92); color: #fff7ed; border: 1px solid #f59e0b; box-shadow: 0 6px 18px rgba(0,0,0,0.35); font: 500 13px/1.35 system-ui, sans-serif; pointer-events: auto; cursor: pointer; }",
-    ".handoff.visible { display: flex; }",
+    ".handoff { position: fixed; bottom: 24px; left: 50%; max-width: min(560px, calc(100% - 48px)); transform: translate3d(-50%, 8px, 0); display: flex; visibility: hidden; opacity: 0; transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out), visibility 0s linear 180ms; align-items: center; gap: 10px; padding: 10px 16px; border-radius: 12px; background: rgba(120, 53, 15, 0.92); color: #fff7ed; border: 1px solid #f59e0b; box-shadow: 0 6px 18px rgba(0,0,0,0.35); font: 500 13px/1.35 system-ui, sans-serif; pointer-events: none; cursor: pointer; }",
+    ".handoff.visible { visibility: visible; opacity: 1; pointer-events: auto; transform: translate3d(-50%, 0, 0); transition-delay: 0s; }",
     ".handoff b { color: #fbbf24; font-weight: 700; white-space: nowrap; }",
     ":host(.handing-off) .stop, :host(.handing-off) .pill { display: none; }",
+    "@media (prefers-reduced-motion: reduce) { .pill, .handoff { transform: translate3d(-50%, 0, 0); transition: opacity 120ms linear; } .cursor { transition: opacity 120ms linear; } .ripple { display: none; } .pill .dot { animation: none; } .stop { transition: background 120ms linear; } }",
   ].join("\\n");
 
   const style = document.createElement("style");
@@ -170,7 +174,14 @@ export const AGENT_HUD_SCRIPT = (() => {
     const r = stopButton.getBoundingClientRect();
     if (r.width === 0) return;
     const onButton = x >= r.left - margin && x <= r.right + margin && y >= r.top - margin && y <= r.bottom + margin;
-    if (onButton) stopButton.classList.toggle("left");
+    if (onButton) {
+      // Glide to the other corner. Clicks pass through while it moves: the
+      // agent's real click is sent right after this and must not hit the button.
+      stopLeft = !stopLeft;
+      stopButton.classList.add("moving");
+      stopButton.style.translate = stopLeft ? "-" + Math.max(0, Math.round(host.getBoundingClientRect().width - 84)) + "px 0" : "0 0";
+      setTimeout(() => stopButton.classList.remove("moving"), 220);
+    }
   }
 
   window[HUD] = {
@@ -182,20 +193,40 @@ export const AGENT_HUD_SCRIPT = (() => {
     },
     moveCursor(x, y){
       mount();
-      // The cursor sits at (0, 0); the transform alone places it, so the
-      // offset is applied once and the transition animates it.
-      cursor.style.transform = "translate3d(" + x + "px, " + y + "px, 0)";
-      cursor.classList.add("active");
+      // The cursor sits at (0, 0); the transform alone places it.
+      const place = "translate3d(" + x + "px, " + y + "px, 0)";
+      if (!cursor.classList.contains("active")) {
+        // First appearance: start at the target and fade in. Never fly in from (0, 0).
+        cursor.style.transition = "none";
+        cursor.style.transform = place;
+        void cursor.offsetWidth; // commit this position without animating it
+        cursor.style.transition = "";
+        cursor.classList.add("active");
+        arriveAt = performance.now();
+      } else {
+        // Longer hops take longer: 120 ms + 0.2 ms per px, at most 300 ms.
+        const ms = Math.min(300, Math.round(120 + Math.hypot(x - lastX, y - lastY) * 0.2));
+        cursor.style.transition = "transform " + ms + "ms var(--ease-out), opacity 120ms var(--ease-out)";
+        cursor.style.transform = place;
+        arriveAt = performance.now() + ms;
+      }
+      lastX = x;
+      lastY = y;
       avoid(x, y);
     },
     showClickRipple(x, y){
       mount();
-      const ripple = document.createElement("div");
-      ripple.className = "ripple";
-      ripple.style.left = x + "px";
-      ripple.style.top = y + "px";
-      shadow.appendChild(ripple);
-      setTimeout(() => ripple.remove(), 550);
+      // The real click is already sent; the ripple waits for the cursor to land.
+      const wait = Math.max(0, arriveAt - performance.now());
+      setTimeout(() => {
+        mount();
+        const ripple = document.createElement("div");
+        ripple.className = "ripple";
+        ripple.style.left = x + "px";
+        ripple.style.top = y + "px";
+        shadow.appendChild(ripple);
+        setTimeout(() => ripple.remove(), 500);
+      }, wait);
     },
     /** Show or hide the whole HUD: only tabs the agent is using are presented. */
     setPresent(on){

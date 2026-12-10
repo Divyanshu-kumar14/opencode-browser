@@ -157,14 +157,17 @@ describe("HUD page object", () => {
     );
     await hud.present(page, true);
     const { x, y } = await stopCenter(page);
-    // The agent is about to act at the corner button.
+    // The agent is about to act at the corner button. Stop glides away, and the
+    // agent's click, sent right after, must reach the page, not the Stop button.
     await hud.cursor(page, x, y);
-    const moved = await stopCenter(page);
-    expect(moved.x).toBeLessThan(100);
     await page.click("#corner", { timeout: 2000 });
     expect(await page.title()).toBe("corner");
+    await page.waitForTimeout(300); // the glide takes 200 ms
+    const moved = await stopCenter(page);
+    expect(moved.x).toBeLessThan(100);
     // Acting near the left corner sends it back.
     await hud.cursor(page, moved.x, moved.y);
+    await page.waitForTimeout(300);
     expect((await stopCenter(page)).x).toBeGreaterThan(800);
     await page.close();
   });

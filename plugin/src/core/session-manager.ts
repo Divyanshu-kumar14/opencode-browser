@@ -122,6 +122,11 @@ export class BrowserSessionManager {
 
   /** In-flight launch, shared by concurrent callers (single-flight). */
   private launching: Promise<void> | null = null;
+  /** When each session last started or finished a turn. */
+  private readonly lastUsed = new Map<string, number>();
+  /** One-shot note for a session whose tabs were closed while it was idle. */
+  private readonly idleNotices = new Map<string, string>();
+  private sweepTimer: ReturnType<typeof setInterval> | null = null;
   /** Tail of each session's turn queue; a turn waits for that session's previous one. */
   private readonly turnQueues = new Map<string, Promise<void>>();
   private turnsActive = 0;
@@ -172,14 +177,76 @@ export class BrowserSessionManager {
     this.turnQueues.set(sessionId, mine);
     await previous;
     this.turnsActive += 1;
+    this.lastUsed.set(sessionId, Date.now());
     try {
       return await fn();
     } finally {
       this.turnsActive -= 1;
+      this.lastUsed.set(sessionId, Date.now());
       release();
       // Forget an idle session's queue.
       if (this.turnQueues.get(sessionId) === mine) this.turnQueues.delete(sessionId);
     }
+  }
+
+  /** The note for a session whose tabs were closed while it was idle, once. */
+  takeIdleNotice(sessionId: string): string | null {
+    const note = this.idleNotices.get(sessionId) ?? null;
+    this.idleNotices.delete(sessionId);
+    return note;
+  }
+
+  /**
+   * Close the tabs of sessions that have not used the browser for
+   * `config.tabIdleMs`. Each tab costs about 140 MB, and OpenCode starts a new
+   * session (or subagent) for every task, so a long-lived server would
+   * otherwise keep one per task it ever ran. Kept: tabs handed to the user, and
+   * every tab of a session with a turn running or queued. The browser's last
+   * tab is blanked and released instead of closed, so the browser stays open.
+   */
+  async closeIdleTabs(now = Date.now()): Promise<void> {
+    const limit = this.config.tabIdleMs;
+    const ctx = this.context;
+    if (limit <= 0 || ctx === null) return;
+    for (const [sessionId, usedAt] of [...this.lastUsed]) {
+      if (now - usedAt < limit || this.turnQueues.has(sessionId)) continue;
+      const owned = this.tabs.list(sessionId).map((tab) => tab.page);
+      const closable = owned.filter((page) => !this.presence.isHandedOff(page));
+      if (owned.length === 0) {
+        this.lastUsed.delete(sessionId);
+        continue;
+      }
+      if (closable.length === 0) continue;
+      // Keep one tab when these are all the browser has: closing it could close the window.
+      const others = ctx.pages().filter((page) => !page.isClosed() && !closable.includes(page));
+      const keep = !this.attached && others.length === 0 ? closable.pop()! : null;
+      await Promise.all(closable.map((page) => page.close().catch(() => undefined)));
+      if (keep !== null) {
+        this.tabs.release(keep);
+        await keep.goto("about:blank", { timeout: 3000 }).catch(() => undefined);
+      }
+      const count = closable.length + (keep === null ? 0 : 1);
+      const minutes = Math.max(1, Math.round(limit / 60000));
+      this.idleNotices.set(
+        sessionId,
+        `This session's ${count === 1 ? "tab was" : `${count} tabs were`} closed after ${minutes} min without browser use, ` +
+          "to free memory. Earlier tab and element ids no longer exist; this is a new tab.",
+      );
+      if (closable.length === owned.length - (keep === null ? 0 : 1) && this.tabs.list(sessionId).length === 0) {
+        this.lastUsed.delete(sessionId);
+      }
+    }
+  }
+
+  /** Run the idle sweep in the background, often enough for the limit. */
+  private armSweep(): void {
+    if (this.sweepTimer !== null || this.config.tabIdleMs <= 0) return;
+    const every = Math.min(60_000, Math.max(100, Math.floor(this.config.tabIdleMs / 2)));
+    const timer = setInterval(() => void this.closeIdleTabs().catch(() => undefined), every) as unknown as {
+      unref?: () => void;
+    };
+    if (typeof timer.unref === "function") timer.unref();
+    this.sweepTimer = timer as unknown as ReturnType<typeof setInterval>;
   }
 
   /** True while any session's turn is running. */
@@ -233,6 +300,8 @@ export class BrowserSessionManager {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    if (this.sweepTimer !== null) clearInterval(this.sweepTimer);
+    this.sweepTimer = null;
     try {
       await this.context?.close();
     } catch {
@@ -356,6 +425,7 @@ export class BrowserSessionManager {
     this.viewport = new Viewport(mode);
     this.attached = cdpUrl !== undefined;
     this.presence.enabled = mode === "native" && this.config.indicators;
+    this.armSweep();
 
     // Dead-browser recovery: if Chromium dies (or is killed externally), drop
     // the stale handles so the next tool call relaunches cleanly instead of

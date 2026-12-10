@@ -85,6 +85,11 @@ export interface ResolvedConfig {
    * default 15000 ms; 0 hands off at once).
    */
   readonly challengeWaitMs: number;
+  /**
+   * Close a session's tabs after it has not used the browser for this long, to
+   * free memory (OPENCODE_BROWSER_TAB_IDLE_MS, default 30 minutes; 0 keeps them).
+   */
+  readonly tabIdleMs: number;
   /** Perception budget per turn (no env var, default 15000 ms). */
   readonly perceptionTimeoutMs: number;
 }
@@ -170,6 +175,7 @@ export function loadConfig(): ResolvedConfig {
     evalPrompt: envBool("OPENCODE_BROWSER_EVAL_PROMPT", true),
     evalTimeoutMs: envNum("OPENCODE_BROWSER_EVAL_TIMEOUT_MS", 30000),
     challengeWaitMs: Math.max(0, envNum("OPENCODE_BROWSER_CHALLENGE_WAIT_MS", 15000)),
+    tabIdleMs: Math.max(0, envNum("OPENCODE_BROWSER_TAB_IDLE_MS", 30 * 60 * 1000)),
     perceptionTimeoutMs: 15000,
   };
 }

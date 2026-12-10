@@ -223,6 +223,7 @@ Everything is optional; set environment variables before starting OpenCode.
 |---|---|---|
 | `OPENCODE_BROWSER_INDICATORS` | `1` | Show the HUD and Stop button on the agent's tabs. `0` hides them. |
 | `OPENCODE_BROWSER_HUD_TIMEOUT_MS` | `30000` | Hide the HUD this long after the last browser call when OpenCode sends no idle signal (after an interrupt or a failure). |
+| `OPENCODE_BROWSER_TAB_IDLE_MS` | `1800000` | Close a session's tabs after it has not used the browser for this long (30 minutes), to free memory. Tabs handed to you are kept. `0` keeps every tab. |
 | `OPENCODE_BROWSER_CHALLENGE_WAIT_MS` | `15000` | How long to wait for a Cloudflare check to pass on its own before handing the tab to you. `0` hands off at once. |
 
 **Output**

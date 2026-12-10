@@ -51,7 +51,7 @@ export interface BrowserSession {
 /** What the turn loop needs from the process browser; the manager satisfies it. */
 export type SessionHost = Pick<
   BrowserSessionManager,
-  "ensureActivePage" | "openTabFor" | "runExclusive" | "getConfig" | "getTelemetry" | "getViewport" | "tabs" | "presence" | "dialogs" | "downloads" | "sites" | "sitesReady" | "network" | "navigation"
+  "ensureActivePage" | "openTabFor" | "runExclusive" | "getConfig" | "getTelemetry" | "getViewport" | "tabs" | "presence" | "dialogs" | "downloads" | "sites" | "sitesReady" | "network" | "navigation" | "takeIdleNotice"
 >;
 
 /** What one request kind's intent hands back to the shared turn sequence. */
@@ -149,11 +149,11 @@ export class PlaywrightBrowserSession implements BrowserSession {
       await this.manager.presence.begin(sessionId, [page]);
       // A navigation the server has not answered for a while leaves the tab unable to run
       // page scripts. Cancel it (the tab shows its previous page again) and say so.
-      let staleNotice: string | null = null;
+      let staleNotice: string | null = this.manager.takeIdleNotice(sessionId);
       const stale = request.kind === "navigate" ? null : this.manager.navigation.pendingFor(page, STALE_NAVIGATION_MS);
       if (stale !== null) {
         await this.manager.navigation.cancel(page);
-        staleNotice =
+        staleNotice = (staleNotice === null ? "" : staleNotice + "\n\n") +
           `${redactUrl(stale.url)} had not answered after ${Math.round(stale.ageMs / 1000)} s, so its load was cancelled; ` +
           "this tab shows the previous page.";
       }

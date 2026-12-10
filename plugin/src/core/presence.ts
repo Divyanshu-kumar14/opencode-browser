@@ -80,6 +80,11 @@ export class Presence {
     return this.sessions.size > 0;
   }
 
+  /** True while `page` is handed to the user (a sign-in, a CAPTCHA). */
+  isHandedOff(page: PresencePage): boolean {
+    return this.handoffs.has(page);
+  }
+
   sessionIds(): string[] {
     return [...this.sessions];
   }

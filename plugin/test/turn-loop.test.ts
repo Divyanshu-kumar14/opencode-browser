@@ -80,6 +80,7 @@ function host(main: Tab, presence = new Presence({ timeoutMs: 30000 }), screensh
     sitesReady: async () => undefined,
     network: new NetworkLog(),
     navigation: new NavigationWatch(),
+    takeIdleNotice: () => null,
     tabs,
   };
   return { host: fake as unknown as SessionHost, open: (p: Tab) => onPage(p) };

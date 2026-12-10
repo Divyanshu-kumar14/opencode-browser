@@ -145,6 +145,19 @@ export class TabTracker<P extends TabPage = Page> {
     this.onOwn(page, sessionId);
   }
 
+  /**
+   * `page` belongs to nobody any more, without closing it (the browser's last
+   * tab, kept so the browser stays open). A session that later needs a tab can
+   * take it again.
+   */
+  release(page: P): void {
+    const owner = this.owners.get(page);
+    this.owners.delete(page);
+    if (owner === undefined) return;
+    if (this.actives.get(owner) === page) this.actives.delete(owner);
+    if (this.pending.get(owner)?.page === page) this.pending.delete(owner);
+  }
+
   /** The session that owns `page`, or null (the user's, or nobody's). */
   ownerOf(page: P): string | null {
     return this.owners.get(page) ?? null;

@@ -72,6 +72,11 @@ export interface PruneScreenshotsOptions {
   readonly keep?: string;
 }
 
+/** True when a file operation failed because the path is already gone. */
+function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
 /**
  * Delete this module's screenshots older than `maxAgeMs` from `dir`, then the
  * oldest remaining files until the folder fits `maxBytes`. They are per-turn
@@ -107,7 +112,9 @@ export function pruneScreenshots(dir: string, options: PruneScreenshotsOptions =
         try {
           fs.unlinkSync(file);
           continue;
-        } catch {
+        } catch (error) {
+          // Gone between listing and unlink: nothing left to count.
+          if (isMissing(error)) continue;
           // Undeletable: keep it visible to the cap below.
         }
       }
@@ -130,8 +137,9 @@ export function pruneScreenshots(dir: string, options: PruneScreenshotsOptions =
     try {
       fs.unlinkSync(file.file);
       total -= file.size;
-    } catch {
-      // Gone already.
+    } catch (error) {
+      // Deleted by someone else: it no longer occupies the folder.
+      if (isMissing(error)) total -= file.size;
     }
   }
   return total;
@@ -243,10 +251,19 @@ function firstLine(error: unknown): string | null {
   return message.split("\n")[0] ?? null;
 }
 
-/** Per-directory prune state: when it last ran, and the bytes it left. */
-const pruneStates = new Map<string, { at: number; bytes: number }>();
+/** Per-directory prune state: when it last ran, the bytes it left, and the
+ * folder mtime it saw, which reveals writes from another process. */
+const pruneStates = new Map<string, { at: number; bytes: number; dirMtimeMs: number }>();
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
 const SCREENSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function dirMtimeMs(dir: string): number {
+  try {
+    return fs.statSync(dir).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
 
 async function savePng(buffer: Buffer, screenshotDir: string, maxBytes: number): Promise<string> {
   ensurePrivateDir(screenshotDir);
@@ -254,17 +271,22 @@ async function savePng(buffer: Buffer, screenshotDir: string, maxBytes: number):
     screenshotDir,
     `${SCREENSHOT_PREFIX}${Date.now()}-${crypto.randomBytes(4).toString("hex")}.png`,
   );
+  const mtimeBefore = dirMtimeMs(screenshotDir);
   // 0600 and O_CREAT|O_EXCL: private even under a shared parent directory, and
   // never follows a planted file or symlink.
   fs.writeFileSync(file, buffer, { mode: 0o600, flag: "wx" });
   // The byte total for a folder is only known after a scan, so the first save
   // in this process prunes to learn it. After that the running total comes from
-  // that scan plus exact writes, and the folder cannot exceed the cap by more
-  // than the screenshot just written. The hourly pass still handles age
-  // expiry and other writers.
+  // that scan plus exact writes, so within one process the folder cannot exceed
+  // the cap by more than the screenshot just written. A changed folder mtime
+  // means another process wrote there; rescan rather than trust the total. The
+  // hourly pass still handles age expiry and the narrow race where a foreign
+  // write lands between the scan and the post-write stat.
   const state = pruneStates.get(screenshotDir);
+  const changedElsewhere = state !== undefined && mtimeBefore !== state.dirMtimeMs;
   if (
     !state ||
+    changedElsewhere ||
     Date.now() - state.at > PRUNE_EVERY_MS ||
     (maxBytes > 0 && state.bytes + buffer.length > maxBytes)
   ) {
@@ -273,9 +295,10 @@ async function savePng(buffer: Buffer, screenshotDir: string, maxBytes: number):
       maxBytes,
       keep: file,
     });
-    pruneStates.set(screenshotDir, { at: Date.now(), bytes });
+    pruneStates.set(screenshotDir, { at: Date.now(), bytes, dirMtimeMs: dirMtimeMs(screenshotDir) });
   } else {
     state.bytes += buffer.length;
+    state.dirMtimeMs = dirMtimeMs(screenshotDir);
   }
   return file;
 }

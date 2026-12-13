@@ -144,7 +144,6 @@ describe("iframes", () => {
     expect(text(r)).toContain("tag: <button");
     expect(text(r)).toContain('text: "Pay now"');
   }, 60000);
-});
 
   test("a deep frame element stays indexed when the host page scrolls the frame", async () => {
     if (!ready()) return;
@@ -166,8 +165,14 @@ describe("iframes", () => {
     // host by 800 px maps the deep button (frame-local y ~1020) to top y ~220,
     // while its local rect is outside the host viewport: the frame-local rect
     // must not be compared with the host viewport.
-    await page().evaluate(() => window.scrollTo(0, 800));
-    await page().waitForTimeout(200);
+    await page().evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          window.scrollTo(0, 800);
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+    );
     const out = text(await env!.session.turn({ kind: "observe" }));
     expect(line(out, "Frame deep")).toContain("(in frame)");
   }, 60000);
+});

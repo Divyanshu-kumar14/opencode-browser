@@ -140,10 +140,10 @@ The one unbounded artifact is the **screenshot folder**. A 1 280×720 PNG is 67�
    export interface PruneScreenshotsOptions { maxAgeMs?: number; maxBytes?: number; now?: number; keep?: string }
    export function pruneScreenshots(dir: string, options: PruneScreenshotsOptions = {}): number
    ```
-   Prune by age first; collect the remaining matching files with `size` and `mtimeMs`; if `maxBytes > 0` and the total exceeds it, delete oldest-first until it fits, **never the newest file** and never the `keep` path (a cap smaller than one screenshot must not delete the one just returned), skip non-matching files, and keep per-file failures silent. A file whose age prune `unlink` fails stays in the kept set so it still counts against the cap. Return the remaining bytes so callers can keep an exact running total.
+   Prune by age first; collect the remaining matching files with `size` and `mtimeMs`; if `maxBytes > 0` and the total exceeds it, delete oldest-first until it fits, **never the newest file** and never the `keep` path (a cap smaller than one screenshot must not delete the one just returned), skip non-matching files, and keep per-file failures silent. A file whose age prune `unlink` fails stays in the kept set so it still counts against the cap; one whose `unlink` fails with `ENOENT` is already gone and is not counted. The cap loop subtracts the size of a file that disappeared before it could be deleted. Return the remaining bytes so callers can keep an exact running total.
 
 8. **Wire it through**: `PerceiveOptions` gains required `screenshotMaxBytes: number`; `runTurn` passes `config.screenshotMaxBytes` where it builds the options (`core/browser-session.ts:178-192`); `captureOnce` passes it to `savePng` (`core/perception.ts:136`); the launch prune at `core/session-manager.ts:355` passes `{ maxBytes: this.config.screenshotMaxBytes }`.
-   `savePng` writes the new file, then prunes when this directory has no known total yet (the first save in the process, which also learns it), when an hour has passed, or when the known total plus the file just written exceeds the cap. It then stores the returned total per directory. Byte accounting is exact, so the folder cannot overshoot the cap by more than the screenshot just written; an hourly-only prune could overshoot by a whole hour of screenshots. The newest file and the file just written are never deleted.
+   `savePng` writes the new file, then prunes when this directory has no known total yet (the first save in the process, which also learns it), when the folder's mtime changed since the last scan (another process wrote there), when an hour has passed, or when the known total plus the file just written exceeds the cap. It then stores the returned total and the post-write folder mtime per directory. Within one process the accounting is exact, so the folder cannot overshoot the cap by more than the screenshot just written; a foreign write is caught on the next save by the mtime change, with the hourly pass as the backstop for the narrow race between the scan and the post-write stat. The newest file and the file just written are never deleted.
 
 9. **Screenshot tests** in `test/screenshots.e2e.test.ts` (the pure cases need no browser):
 
@@ -156,7 +156,7 @@ The one unbounded artifact is the **screenshot folder**. A 1 280×720 PNG is 67�
    | 5 | launch with `screenshotMaxBytes: 1024` and three old files | the over-cap oldest is deleted at launch |
    | 6 | three equal-mtime files, `maxBytes: 2 KB`, `keep` = the first | the keep path survives even when sorting would delete it |
 
-   Keep the existing 24-hour age test.
+   Keep the existing 24-hour age test. A negative `OPENCODE_BROWSER_SCREENSHOT_MAX_MB` keeps the 128 MB default instead of silently disabling the cap; the parser case lives in `test/bugfix.unit.test.ts`.
 
 10. **Docs and measurement**: add the screenshot cap to the “Screenshots” section of `docs/security.md` (files can disappear before 24 h under pressure), add the plan row to `plans/README.md`, and re-run the probe (400-row page, 5 000-row feed, HN, Wikipedia, GitHub) before and after; put the filled table in the PR description.
 

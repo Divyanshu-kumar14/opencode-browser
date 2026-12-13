@@ -136,6 +136,15 @@ describe("Group 0: shared groundwork", () => {
     expect(s.evalTimeoutMs).toBe(1234);
   });
 
+  test("a negative screenshot cap keeps the default instead of disabling it", () => {
+    const on = withEnv({ OPENCODE_BROWSER_SCREENSHOT_MAX_MB: undefined }, loadConfig);
+    const neg = withEnv({ OPENCODE_BROWSER_SCREENSHOT_MAX_MB: "-5" }, loadConfig);
+    const off = withEnv({ OPENCODE_BROWSER_SCREENSHOT_MAX_MB: "0" }, loadConfig);
+    expect(on.screenshotMaxBytes).toBe(128 * 1024 * 1024);
+    expect(neg.screenshotMaxBytes).toBe(128 * 1024 * 1024);
+    expect(off.screenshotMaxBytes).toBe(0);
+  });
+
   test("config autodetects a local DevTools browser unless disabled", () => {
     const on = withEnv({ OPENCODE_BROWSER_CDP_AUTODETECT: undefined }, loadConfig);
     expect(on.cdpAutoDetect).toBe(true);

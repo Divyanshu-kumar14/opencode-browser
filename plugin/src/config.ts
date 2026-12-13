@@ -112,6 +112,12 @@ function envNum(name: string, def: number): number {
   return Number.isFinite(n) ? n : def;
 }
 
+/** A megabyte budget. A negative value is a typo, not "off": keep the default. */
+function envMb(name: string, defMb: number): number {
+  const mb = envNum(name, defMb);
+  return (mb < 0 ? defMb : Math.trunc(mb)) * 1024 * 1024;
+}
+
 /** `--no-sandbox` only where it is needed (root/containers) or opted in. */
 function defaultNoSandbox(): boolean {
   if (process.env["OPENCODE_BROWSER_NO_SANDBOX"] !== undefined) {
@@ -176,8 +182,7 @@ export function loadConfig(): ResolvedConfig {
     screenshotDir:
       process.env["OPENCODE_BROWSER_SCREENSHOT_DIR"] ??
       path.join(os.tmpdir(), "opencode", "browser-screenshots"),
-    screenshotMaxBytes:
-      Math.max(0, envNum("OPENCODE_BROWSER_SCREENSHOT_MAX_MB", 128)) * 1024 * 1024,
+    screenshotMaxBytes: envMb("OPENCODE_BROWSER_SCREENSHOT_MAX_MB", 128),
     allowFileUrls: envBool("OPENCODE_BROWSER_ALLOW_FILE_URLS", false),
     evalPrompt: envBool("OPENCODE_BROWSER_EVAL_PROMPT", true),
     evalTimeoutMs: envNum("OPENCODE_BROWSER_EVAL_TIMEOUT_MS", 30000),

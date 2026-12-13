@@ -31,7 +31,7 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     '[role],[contenteditable="true"],[onclick],[tabindex]';
   const ROLE_BY_TAG = ${JSON.stringify(IMPLICIT_ROLE_BY_TAG)};
 
-  let indexed = []; // { id, tag, role, label, value, selectorFallback, bbox }
+  let indexed = []; // { id, tag, role, label, value, href, disabled, inFrame, selectorFallback }
   const byId = new Map(); // id -> element
 
   // Fields whose value must never leave the page: passwords, card numbers,
@@ -155,14 +155,14 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     return fe;
   }
   // A rect in the top viewport, for an element in any same-origin document.
-  function absRect(el){
-    const r = el.getBoundingClientRect();
+  function absRect(el, measured){
+    const r = measured || el.getBoundingClientRect();
     if (el.ownerDocument === document) return r;
     const o = frameOffset(el.ownerDocument);
     return { x: r.x + o.x, y: r.y + o.y, width: r.width, height: r.height };
   }
-  function visibleRect(el){
-    const local = el.getBoundingClientRect();
+  function visibleRect(el, measured){
+    const local = measured || el.getBoundingClientRect();
     if (local.width < 4 || local.height < 4) return null;
     const style = winOf(el).getComputedStyle(el);
     if (style.display === "none") return null;
@@ -176,15 +176,15 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
       const cx = local.x + local.width / 2, cy = local.y + local.height / 2;
       if (cx < 0 || cy < 0 || cx > fw.innerWidth || cy > fw.innerHeight) return null;
     }
-    const r = absRect(el);
+    const r = absRect(el, local);
     return { x: r.x, y: r.y, width: r.width, height: r.height,
              centerX: r.x + r.width / 2, centerY: r.y + r.height / 2,
              localX: local.x + local.width / 2, localY: local.y + local.height / 2 };
   }
 
-  function intersectsViewport(rect, buffer = 50){
-    const vw = Math.max(document.documentElement.clientWidth, window.innerWidth || 0);
-    const vh = Math.max(document.documentElement.clientHeight, window.innerHeight || 0);
+  function intersectsViewport(rect, buffer = 50, size){
+    const vw = size ? size.vw : Math.max(document.documentElement.clientWidth, window.innerWidth || 0);
+    const vh = size ? size.vh : Math.max(document.documentElement.clientHeight, window.innerHeight || 0);
     return !(rect.x + rect.width < -buffer || rect.y + rect.height < -buffer ||
               rect.x > vw + buffer || rect.y > vh + buffer);
   }
@@ -259,14 +259,6 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     return true; // covered by something else (modal, backdrop, etc.)
   }
 
-  function isHiddenNativeInput(el){
-    if (el.tagName !== "INPUT") return false;
-    const style = winOf(el).getComputedStyle(el);
-    const r = el.getBoundingClientRect();
-    if (style.opacity === "0" || (r.width < 4 && r.height < 4)) return true;
-    return false;
-  }
-
   function collectFromRoot(root, out, visited, roots){
     if (!root || !root.querySelectorAll) return;
     if (roots) roots.add(root);
@@ -276,20 +268,20 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
         // Not instanceof HTMLElement: elements in a frame come from another realm.
         if (!el || el.nodeType !== 1 || !el.style) continue;
         if (visited.has(el)) continue;
-        if (isHiddenNativeInput(el)) continue;
         visited.add(el);
         out.push(el);
       }
     } catch {}
     // recurse into shadow roots of all elements under this root
     try {
-      const all = root.querySelectorAll("*");
-      for (const el of all){
-        // The agent's own HUD (Stop button, pill) is never part of the page.
-        if (el.tagName.toLowerCase() === HUD_TAG) continue;
-        if (el.nodeType === 1 && el.shadowRoot && !visited.has(el)){
+      const walker = (root.ownerDocument || root).createTreeWalker(root, 1 /* SHOW_ELEMENT */);
+      let el = root.nodeType === 1 ? root : null;
+      for (;;){
+        if (el && el.shadowRoot && el.localName !== HUD_TAG){
           collectFromRoot(el.shadowRoot, out, visited, roots);
         }
+        el = walker.nextNode();
+        if (!el) break;
       }
     } catch {}
   }
@@ -306,22 +298,8 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     const candidates = [];
     const searchedRoots = new Set();
     collectFromRoot(document, candidates, visited, searchedRoots);
-    // include document.body-level shadow hosts missed above (defensive)
-    const roots = [document];
-    const seenRoots = new Set([document]);
-    const stack = [document.documentElement];
-    while (stack.length){
-      const node = stack.pop();
-      if (!node || !node.shadowRoot) continue;
-      if (!seenRoots.has(node.shadowRoot)){
-        seenRoots.add(node.shadowRoot);
-        collectFromRoot(node.shadowRoot, candidates, visited, searchedRoots);
-        roots.push(node.shadowRoot);
-      }
-      for (let i = node.children.length - 1; i >= 0; i--){
-        stack.push(node.children[i]);
-      }
-    }
+    const size = { vw: Math.max(document.documentElement.clientWidth, window.innerWidth || 0),
+                   vh: Math.max(document.documentElement.clientHeight, window.innerHeight || 0) };
 
     // Same-origin frames, breadth-first. A cross-origin frame cannot be read:
     // it is reported by origin and position only.
@@ -337,7 +315,10 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     while (frameQueue.length){
       const { fe, depth } = frameQueue.shift();
       if (fe.closest && fe.closest(HUD_TAG)) continue;
-      const box = visibleRect(fe);
+      // A top-document frame that is off screen needs no style resolution.
+      const local = fe.getBoundingClientRect();
+      if (fe.ownerDocument === document && !intersectsViewport(local, 50, size)) continue;
+      const box = visibleRect(fe, local);
       if (!box || !intersectsViewport(box)) continue;
       let fdoc = null;
       try { fdoc = fe.contentDocument; } catch {}
@@ -356,10 +337,15 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     }
     const rects = [];
     for (const el of candidates){
-      if (isHiddenNativeInput(el)) continue;
-      const rect = visibleRect(el);
+      const local = el.getBoundingClientRect();
+      if (local.width < 4 || local.height < 4) continue;
+      // A frame element's rect is frame-local: comparing it with the top
+      // viewport would drop elements that are on screen after the frame's
+      // offset. The absolute check below is the one that matters for frames.
+      if (el.ownerDocument === document && !intersectsViewport(local, 50, size)) continue;
+      const rect = visibleRect(el, local);
       if (!rect) continue;
-      if (!intersectsViewport(rect)) continue;
+      if (!intersectsViewport(rect, 50, size)) continue;
       if (isOccluded(el, rect)) continue;
       rects.push({ el, rect });
     }
@@ -395,9 +381,6 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
         disabled: el.disabled === true || el.getAttribute("aria-disabled") === "true",
         inFrame: el.ownerDocument !== document,
         selectorFallback: cssSelector(el),
-        bbox: { x: Math.round(rect.x), y: Math.round(rect.y),
-                width: Math.round(rect.width), height: Math.round(rect.height),
-                centerX: Math.round(rect.centerX), centerY: Math.round(rect.centerY) },
       };
       out.push(entry);
       byId.set(id, el);

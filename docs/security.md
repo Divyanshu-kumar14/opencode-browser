@@ -87,6 +87,9 @@ cookies visible to JS, call same-origin APIs, and post data anywhere.
 - Each file is created with mode `0600` and `O_CREAT|O_EXCL`, so it stays
   private even when another user owns the parent directory, and a planted file
   or symlink is never followed.
+- The folder is capped at `OPENCODE_BROWSER_SCREENSHOT_MAX_MB` (default
+  128 MB), oldest files first. Under heavy use a recent screenshot can be
+  deleted before the 24-hour age limit; the newest file is always kept.
 
 ### Profile and sandbox
 

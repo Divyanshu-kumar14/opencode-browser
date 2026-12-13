@@ -38,6 +38,8 @@ export interface Perception {
 export interface PerceiveOptions {
   readonly telemetry: Telemetry;
   readonly screenshotDir: string;
+  /** Byte cap on the screenshot folder; 0 disables it. */
+  readonly screenshotMaxBytes: number;
   /** Absolute time (ms since epoch) by which perception must finish. */
   readonly deadline: number;
   /** The configured budget, quoted in the timeout notice. */
@@ -57,28 +59,82 @@ const MAX_ATTEMPTS = 3;
 const SCREENSHOT_PREFIX = "opencode-som-";
 
 /**
- * Delete this module's screenshots older than `maxAgeMs` from `dir`. They are
- * per-turn artifacts, and the temp folder is often RAM (tmpfs), so a long
- * running machine would otherwise fill it. Other files are left alone.
- * Best-effort: a file that cannot be read or removed is skipped.
+ * Options for `pruneScreenshots`; every field has a default.
  */
-export function pruneScreenshots(dir: string, maxAgeMs = SCREENSHOT_MAX_AGE_MS, now = Date.now()): void {
+export interface PruneScreenshotsOptions {
+  /** Delete screenshots older than this (default one day). */
+  readonly maxAgeMs?: number;
+  /** Cap on the folder in bytes; 0 or undefined disables the byte cap. */
+  readonly maxBytes?: number;
+  /** Clock override for tests. */
+  readonly now?: number;
+  /** Absolute path that must survive (the screenshot just written). */
+  readonly keep?: string;
+}
+
+/**
+ * Delete this module's screenshots older than `maxAgeMs` from `dir`, then the
+ * oldest remaining files until the folder fits `maxBytes`. They are per-turn
+ * artifacts, and the temp folder is often RAM (tmpfs), so a long running
+ * machine would otherwise fill it. Other files are left alone. Best-effort: a
+ * file that cannot be read or removed is skipped, and one that cannot be
+ * removed still counts against the cap.
+ *
+ * Returns the number of bytes left in the folder, so callers can keep an
+ * accurate running total instead of guessing from recent writes. If the kept
+ * file alone is larger than `maxBytes`, the folder stays over the cap: the
+ * screenshot being returned must not be deleted to satisfy it.
+ */
+export function pruneScreenshots(dir: string, options: PruneScreenshotsOptions = {}): number {
+  const maxAgeMs = options.maxAgeMs ?? SCREENSHOT_MAX_AGE_MS;
+  const maxBytes = options.maxBytes ?? 0;
+  const now = options.now ?? Date.now();
+  const keep = options.keep;
   let names: string[];
   try {
     names = fs.readdirSync(dir);
   } catch {
-    return;
+    return 0;
   }
+  const kept: Array<{ file: string; size: number; mtimeMs: number }> = [];
   for (const name of names) {
     if (!name.startsWith(SCREENSHOT_PREFIX) || !name.endsWith(".png")) continue;
     const file = path.join(dir, name);
     try {
       const st = fs.lstatSync(file);
-      if (st.isFile() && now - st.mtimeMs > maxAgeMs) fs.unlinkSync(file);
+      if (!st.isFile()) continue;
+      if (now - st.mtimeMs > maxAgeMs) {
+        try {
+          fs.unlinkSync(file);
+          continue;
+        } catch {
+          // Undeletable: keep it visible to the cap below.
+        }
+      }
+      kept.push({ file, size: st.size, mtimeMs: st.mtimeMs });
     } catch {
       // Gone already, or not ours to remove.
     }
   }
+  let total = 0;
+  for (const file of kept) total += file.size;
+  if (maxBytes <= 0 || total <= maxBytes) return total;
+  // Oldest first, with the filename as a tiebreak, then keep the last one and
+  // the file the caller just wrote. The newest is never deleted: a cap smaller
+  // than one screenshot must not delete the screenshot being returned.
+  kept.sort((a, b) => a.mtimeMs - b.mtimeMs || a.file.localeCompare(b.file));
+  const newest = kept[kept.length - 1];
+  for (const file of kept) {
+    if (total <= maxBytes) break;
+    if (file === newest || file.file === keep) continue;
+    try {
+      fs.unlinkSync(file.file);
+      total -= file.size;
+    } catch {
+      // Gone already.
+    }
+  }
+  return total;
 }
 
 export async function perceive(page: Page, opts: PerceiveOptions): Promise<Perception> {
@@ -133,7 +189,7 @@ async function captureOnce(
     }),
     size: await viewportSizeOf(page),
   }));
-  const screenshotPath = await savePng(buffer, opts.screenshotDir);
+  const screenshotPath = await savePng(buffer, opts.screenshotDir, opts.screenshotMaxBytes);
   return { elements, frames, screenshotPath, width: size?.width ?? null, height: size?.height ?? null };
 }
 
@@ -187,18 +243,13 @@ function firstLine(error: unknown): string | null {
   return message.split("\n")[0] ?? null;
 }
 
-/** When this process last pruned the screenshot folder. */
-let lastPruneAt = 0;
+/** Per-directory prune state: when it last ran, and the bytes it left. */
+const pruneStates = new Map<string, { at: number; bytes: number }>();
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
 const SCREENSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-async function savePng(buffer: Buffer, screenshotDir: string): Promise<string> {
+async function savePng(buffer: Buffer, screenshotDir: string, maxBytes: number): Promise<string> {
   ensurePrivateDir(screenshotDir);
-  // A process can run for days: prune at most once an hour while it saves.
-  if (Date.now() - lastPruneAt > PRUNE_EVERY_MS) {
-    lastPruneAt = Date.now();
-    pruneScreenshots(screenshotDir, SCREENSHOT_MAX_AGE_MS);
-  }
   const file = path.join(
     screenshotDir,
     `${SCREENSHOT_PREFIX}${Date.now()}-${crypto.randomBytes(4).toString("hex")}.png`,
@@ -206,5 +257,25 @@ async function savePng(buffer: Buffer, screenshotDir: string): Promise<string> {
   // 0600 and O_CREAT|O_EXCL: private even under a shared parent directory, and
   // never follows a planted file or symlink.
   fs.writeFileSync(file, buffer, { mode: 0o600, flag: "wx" });
+  // The byte total for a folder is only known after a scan, so the first save
+  // in this process prunes to learn it. After that the running total comes from
+  // that scan plus exact writes, and the folder cannot exceed the cap by more
+  // than the screenshot just written. The hourly pass still handles age
+  // expiry and other writers.
+  const state = pruneStates.get(screenshotDir);
+  if (
+    !state ||
+    Date.now() - state.at > PRUNE_EVERY_MS ||
+    (maxBytes > 0 && state.bytes + buffer.length > maxBytes)
+  ) {
+    const bytes = pruneScreenshots(screenshotDir, {
+      maxAgeMs: SCREENSHOT_MAX_AGE_MS,
+      maxBytes,
+      keep: file,
+    });
+    pruneStates.set(screenshotDir, { at: Date.now(), bytes });
+  } else {
+    state.bytes += buffer.length;
+  }
   return file;
 }

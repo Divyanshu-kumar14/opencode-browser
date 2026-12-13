@@ -178,6 +178,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
       const perception = await this.perceiveTab(target, {
         telemetry: this.manager.getTelemetry(),
         screenshotDir: config.screenshotDir,
+        screenshotMaxBytes: config.screenshotMaxBytes,
         // Every tab this session owns (including ones in the background), and
         // nothing else: other sessions' errors are theirs to report.
         telemetryPages: [

@@ -351,8 +351,9 @@ export class BrowserSessionManager {
    * and the next call runs the full setup again.
    */
   private async launchAndSetup(): Promise<void> {
-    // Screenshots are kept for a day; older ones only use space.
-    pruneScreenshots(this.config.screenshotDir);
+    // Screenshots are kept for a day and under the folder cap; the rest only
+    // use space.
+    pruneScreenshots(this.config.screenshotDir, { maxBytes: this.config.screenshotMaxBytes });
     // Explicit URL wins; otherwise a real browser already listening on 9222 is
     // adopted instead of launching the plugin's own Chromium.
     const cdpUrl = await resolveCdpEndpoint(this.config);

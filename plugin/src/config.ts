@@ -70,6 +70,11 @@ export interface ResolvedConfig {
   readonly navigationTimeoutMs: number;
   /** Directory for saved screenshot PNGs. */
   readonly screenshotDir: string;
+  /**
+   * Byte cap on the screenshot folder (OPENCODE_BROWSER_SCREENSHOT_MAX_MB,
+   * default 128 MB; 0 disables it). The oldest files are deleted first.
+   */
+  readonly screenshotMaxBytes: number;
   /** Allow `file:` URLs in browse_navigate (OPENCODE_BROWSER_ALLOW_FILE_URLS, default false). */
   readonly allowFileUrls: boolean;
   /**
@@ -171,6 +176,8 @@ export function loadConfig(): ResolvedConfig {
     screenshotDir:
       process.env["OPENCODE_BROWSER_SCREENSHOT_DIR"] ??
       path.join(os.tmpdir(), "opencode", "browser-screenshots"),
+    screenshotMaxBytes:
+      Math.max(0, envNum("OPENCODE_BROWSER_SCREENSHOT_MAX_MB", 128)) * 1024 * 1024,
     allowFileUrls: envBool("OPENCODE_BROWSER_ALLOW_FILE_URLS", false),
     evalPrompt: envBool("OPENCODE_BROWSER_EVAL_PROMPT", true),
     evalTimeoutMs: envNum("OPENCODE_BROWSER_EVAL_TIMEOUT_MS", 30000),

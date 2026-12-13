@@ -458,6 +458,7 @@ function perceiveOpts(telemetry = new Telemetry()) {
   return {
     telemetry,
     screenshotDir: fs.mkdtempSync(path.join(os.tmpdir(), "perceive-")),
+    screenshotMaxBytes: 0,
     deadline: Date.now() + 2000,
     budgetMs: 2000,
   };

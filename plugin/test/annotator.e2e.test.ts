@@ -17,6 +17,79 @@ Object.defineProperty(document.getElementById("num"), "value", { get: () => 42 }
 Object.defineProperty(document.getElementById("obj"), "value", { get: () => ({ picked: true }) });
 </script>`;
 
+const OFFSCREEN_HTML = `<!doctype html><title>Offscreen</title>
+<body><button>top</button><div style="height:2000px">spacer</div><button>below</button></body>`;
+
+// A real <button> keeps its UA min-height even at height:0, so the zero-height
+// case needs a custom control.
+const ZERO_HEIGHT_HTML = `<!doctype html><title>Zero height</title>
+<body>
+<div role="button" tabindex="0" style="width:200px;height:0;overflow:hidden"></div>
+<button>visible</button>
+</body>`;
+
+const HIDDEN_HTML = `<!doctype html><title>Hidden</title>
+<body>
+<button style="visibility:hidden">invisible</button>
+<button style="pointer-events:none">no-pointer</button>
+<button style="display:none">display-none</button>
+<button>visible</button>
+</body>`;
+
+const SHADOW_HOST_HTML = `<!doctype html><title>Shadow host</title>
+<body>
+<div id="host" role="button" tabindex="0" style="width:200px;height:60px">Host</div>
+<script>
+document.getElementById("host").attachShadow({ mode: "open" }).innerHTML =
+  '<button style="width:120px;height:40px">Inner</button>';
+</script>
+</body>`;
+
+// A host inside a shadow root that is itself a host: the shadow scan must
+// recurse more than one level, including a root whose direct child is a host.
+const NESTED_SHADOW_HTML = `<!doctype html><title>Nested shadow</title>
+<body>
+<div id="outer" role="button" tabindex="0" style="width:220px;height:80px">Outer</div>
+<script>
+const outer = document.getElementById("outer");
+const midRoot = outer.attachShadow({ mode: "open" });
+midRoot.innerHTML = '<div id="mid" role="button" tabindex="0" style="width:200px;height:60px">Mid</div>';
+midRoot.getElementById("mid").attachShadow({ mode: "open" }).innerHTML =
+  '<button style="width:120px;height:40px">Deep</button>';
+</script>
+</body>`;
+
+const GRID = "width:744px;display:flex;flex-wrap:wrap";
+const CELL = "width:60px;height:28px;margin:1px";
+
+// 5 000 rows below the fold (20 000 interactive candidates) plus 144 visible
+// buttons: the map must still be the visible 100, and indexing must not
+// resolve style for anything off screen.
+const FEED_HTML = `<!doctype html><title>Feed</title>
+<style>body{margin:0}.row{height:16px;overflow:hidden;font-size:2px}</style>
+<body>
+<div style="${GRID}">${Array.from({ length: 144 }, (_, i) => `<button style="${CELL}">G${i}</button>`).join("")}</div>
+<div style="padding-top:800px">${Array.from(
+  { length: 5000 },
+  (_, i) =>
+    `<div class="row"><button>Off ${i}</button><a href="/o/${i}">o${i}</a><input placeholder="i${i}"><div role="button" tabindex="0">m${i}</div></div>`,
+).join("")}</div>
+</body>`;
+
+const LINKS_HTML = `<!doctype html><title>Links</title>
+<body><div style="${GRID}">${Array.from({ length: 120 }, (_, i) => `<a href="/l/${i}" style="${CELL}">L${i}</a>`).join("")}</div></body>`;
+
+const FIXTURES = new Map<string, string>([
+  ["/odd", ODD_VALUE_HTML],
+  ["/offscreen", OFFSCREEN_HTML],
+  ["/zero-height", ZERO_HEIGHT_HTML],
+  ["/hidden", HIDDEN_HTML],
+  ["/shadow-host", SHADOW_HOST_HTML],
+  ["/nested-shadow", NESTED_SHADOW_HTML],
+  ["/feed", FEED_HTML],
+  ["/links", LINKS_HTML],
+]);
+
 let server: FixtureServer | null = null;
 let handle: BrowserHandle | null = null;
 
@@ -24,7 +97,11 @@ beforeAll(async () => {
   const s = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch: () => new Response(ODD_VALUE_HTML, { headers: { "content-type": "text/html" } }),
+    fetch: (req) => {
+      const html = FIXTURES.get(new URL(req.url).pathname);
+      if (html === undefined) return new Response("not found", { status: 404 });
+      return new Response(html, { headers: { "content-type": "text/html" } });
+    },
   });
   server = { url: `http://127.0.0.1:${s.port}/`, stop: () => s.stop(true) };
   try {
@@ -44,12 +121,103 @@ const text = (r: ToolResult): string => {
   return part && part.type === "text" ? part.text : "";
 };
 
+/** Navigate to a fixture; the turn installs the annotator. */
+async function open(name: string): Promise<ToolResult> {
+  return handle!.session.turn({
+    kind: "navigate",
+    action: "goto",
+    url: `${server!.url}${name}`,
+    screenshot: false,
+  });
+}
+
+interface Row {
+  readonly id: number;
+  readonly tag: string;
+  readonly label: string;
+}
+
+async function elementMap(): Promise<Row[]> {
+  return handle!.manager.tabs.active()!.evaluate(() => {
+    const som = (globalThis as unknown as Record<string, { indexPage(): { elements: Row[] } }>)[
+      "__opencodeSom"
+    ]!;
+    return som.indexPage().elements.map((e) => ({ id: e.id, tag: e.tag, label: e.label }));
+  });
+}
+
 describe("element map", () => {
   test("controls whose value is not a string are listed instead of failing the turn", async () => {
     if (!handle) return;
-    const result = await handle.session.turn({ kind: "navigate", action: "goto", url: server!.url, screenshot: false });
-    const body = text(result);
+    const body = text(await open("odd"));
     expect(body).toContain("Plain button");
     expect(body).toContain('"42"');
+  }, 30000);
+
+  test("a control below the fold is not indexed", async () => {
+    if (!handle) return;
+    await open("offscreen");
+    expect((await elementMap()).map((r) => r.label)).toEqual(["top"]);
+  }, 30000);
+
+  test("a control with no on-screen height is not indexed", async () => {
+    if (!handle) return;
+    await open("zero-height");
+    expect((await elementMap()).map((r) => r.label)).toEqual(["visible"]);
+  }, 30000);
+
+  test("visibility, pointer-events and display keep a control out of the map", async () => {
+    if (!handle) return;
+    await open("hidden");
+    expect((await elementMap()).map((r) => r.label)).toEqual(["visible"]);
+  }, 30000);
+
+  test("a focusable shadow host does not hide its own shadow root", async () => {
+    if (!handle) return;
+    await open("shadow-host");
+    const rows = await elementMap();
+    expect(rows.map((r) => r.label)).toEqual(["Host", "Inner"]);
+  }, 30000);
+
+  test("shadow roots nested several levels are all indexed", async () => {
+    if (!handle) return;
+    await open("nested-shadow");
+    const rows = await elementMap();
+    expect(rows.map((r) => r.label)).toEqual(["Outer", "Mid", "Deep"]);
+  }, 30000);
+
+  test("off-screen candidates never resolve style, and the visible cap is ordered", async () => {
+    if (!handle) return;
+    await open("feed");
+    const result = await handle!.manager.tabs.active()!.evaluate(() => {
+      const w = globalThis as unknown as Record<string, (...args: unknown[]) => unknown>;
+      const original = w["getComputedStyle"]!;
+      let calls = 0;
+      w["getComputedStyle"] = function (this: unknown, ...args: unknown[]) {
+        calls += 1;
+        return original.apply(this, args);
+      };
+      try {
+        const som = (globalThis as unknown as Record<string, { indexPage(): { count: number; elements: Row[] } }>)[
+          "__opencodeSom"
+        ]!;
+        const r = som.indexPage();
+        return { calls, count: r.count, ids: r.elements.map((e) => e.id), labels: r.elements.map((e) => e.label) };
+      } finally {
+        w["getComputedStyle"] = original;
+      }
+    });
+    expect(result.count).toBe(100);
+    expect(result.ids).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
+    expect(result.labels).toEqual(Array.from({ length: 100 }, (_, i) => `G${i}`));
+    expect(result.calls).toBeLessThan(300);
+  }, 30000);
+
+  test("the cap stops the map at 100 rows", async () => {
+    if (!handle) return;
+    await open("links");
+    const rows = await elementMap();
+    expect(rows).toHaveLength(100);
+    expect(rows.map((r) => r.id)).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
   }, 30000);
 });

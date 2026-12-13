@@ -145,3 +145,29 @@ describe("iframes", () => {
     expect(text(r)).toContain('text: "Pay now"');
   }, 60000);
 });
+
+  test("a deep frame element stays indexed when the host page scrolls the frame", async () => {
+    if (!ready()) return;
+    await env!.session.turn({ kind: "navigate", action: "goto", url: base + "second" });
+    await page().evaluate(() => {
+      document.body.innerHTML =
+        '<iframe id="tall" style="display:block;width:500px;height:2000px;border:0"></iframe>' +
+        '<div style="height:3000px"></div>';
+      const frame = document.getElementById("tall") as HTMLIFrameElement;
+      frame.srcdoc =
+        '<!doctype html><body style="margin:0"><button>Frame top</button>' +
+        '<div style="height:980px"></div><button>Frame deep</button></body>';
+    });
+    await page().waitForFunction(() => {
+      const frame = document.getElementById("tall") as HTMLIFrameElement | null;
+      return frame?.contentDocument?.querySelector("button") !== null;
+    });
+    // The frame starts at the document top and is 2000 px tall. Scrolling the
+    // host by 800 px maps the deep button (frame-local y ~1020) to top y ~220,
+    // while its local rect is outside the host viewport: the frame-local rect
+    // must not be compared with the host viewport.
+    await page().evaluate(() => window.scrollTo(0, 800));
+    await page().waitForTimeout(200);
+    const out = text(await env!.session.turn({ kind: "observe" }));
+    expect(line(out, "Frame deep")).toContain("(in frame)");
+  }, 60000);

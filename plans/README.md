@@ -10,6 +10,7 @@ written so any agent can execute it without this conversation.
 | 002 | [Activity-adaptive settle](002-adaptive-settle.md) | HIGH | DONE (3a558c3) | An idle action drops from about 520 ms to ≤ 220 ms of waiting; reactive actions to ≤ 340 ms; no loss on pages that re-render in steps |
 | 001 | [HUD motion](001-hud-motion.md) | HIGH | DONE (c3cd1d7) | The click ripple and the cursor's first appearance start working; cursor, Stop button and hand-off panel move smoothly; reduced motion respected |
 | 003 | [Robustness](003-robustness.md) | MEDIUM | DONE | No turn can block a session forever; hand-off after a load timeout arrives in about 35 s, not 46 s; a soak test proves it |
+| 004 | [Perception cost](004-perception-cost.md) | MEDIUM | DONE (uncommitted) | Element-map indexing drops from 152 ms to ≤ 60 ms on a 5 000-row feed and from 27 ms to ≤ 20 ms on GitHub; the screenshot folder gets a 128 MB byte cap instead of growing until the 24 h age prune |
 
 **Recommended order: 002, 001, 003.** 002 is the largest change you will feel (every action). 001 is
 independent of it and touches only the HUD file. 003's soak test should run last, because it then

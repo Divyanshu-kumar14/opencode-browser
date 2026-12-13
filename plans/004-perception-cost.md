@@ -1,6 +1,6 @@
 # 004 — Perception cost: a leaner element map and a bounded screenshot folder
 
-- **Status**: DONE (uncommitted)
+- **Status**: DONE (commit 309aa44)
 - **Commit**: a5c825b
 - **Severity**: MEDIUM (perception is the whole latency of `observe`/`read` and 5–10 % of an action; the screenshot folder is unbounded in RAM on tmpfs)
 - **Category**: Speed + Memory

@@ -43,10 +43,23 @@ function parseList(raw: string): SitePattern[] {
       entry = entry.slice(2);
     }
     let port: string | null = null;
-    const colon = entry.lastIndexOf(":");
-    if (colon > 0 && /^\d+$/.test(entry.slice(colon + 1))) {
-      port = entry.slice(colon + 1);
-      entry = entry.slice(0, colon);
+    if (entry.startsWith("[")) {
+      // Bracketed IPv6 literal: [::1] or [::1]:3000.
+      const close = entry.indexOf("]");
+      if (close < 0) continue;
+      const rest = entry.slice(close + 1);
+      if (rest !== "") {
+        if (!rest.startsWith(":") || !/^\d+$/.test(rest.slice(1))) continue;
+        port = rest.slice(1);
+      }
+      entry = entry.slice(1, close);
+    } else if (entry.split(":").length === 2) {
+      // Only a single colon can introduce a port; raw IPv6 has several.
+      const colon = entry.indexOf(":");
+      if (colon > 0 && /^\d+$/.test(entry.slice(colon + 1))) {
+        port = entry.slice(colon + 1);
+        entry = entry.slice(0, colon);
+      }
     }
     entry = entry.replace(/\.$/, "");
     if (entry === "" || /[/\s]/.test(entry)) continue;

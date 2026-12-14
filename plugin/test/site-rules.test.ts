@@ -68,4 +68,36 @@ describe("site rules", () => {
     const r = rules("", "https://example.com/path");
     expect(blockedReason("https://example.com/other", r)).not.toBeNull();
   });
+
+  test("bracketed IPv6 deny entries match the host and may pin a port", () => {
+    const pinnedUrl = rules("", "http://[::1]:3000");
+    expect(blockedReason("http://[::1]:3000/", pinnedUrl)).toContain("::1");
+    expect(blockedReason("http://[::1]:4000/", pinnedUrl)).toBeNull();
+
+    const pinned = rules("", "[::1]:3000");
+    expect(blockedReason("http://[::1]:3000/", pinned)).toContain("::1");
+    expect(blockedReason("http://[::1]:4000/", pinned)).toBeNull();
+
+    const anyPort = rules("", "[::1]");
+    expect(blockedReason("http://[::1]:3000/", anyPort)).toContain("::1");
+    expect(blockedReason("http://[::1]:4000/", anyPort)).toContain("::1");
+    expect(blockedReason("http://[::1]/", anyPort)).toContain("::1");
+  });
+
+  test("unbracketed IPv6 deny entries keep the address intact", () => {
+    const r = rules("", "::1");
+    expect(blockedReason("http://[::1]:3000/", r)).toContain("::1");
+    expect(blockedReason("http://[::1]:4000/", r)).toContain("::1");
+    expect(blockedReason("http://[::1]/", r)).toContain("::1");
+  });
+
+  test("IPv6 allow entries match their pinned and unpinned ports", () => {
+    const pinned = rules("http://[::1]:3000", "");
+    expect(blockedReason("http://[::1]:3000/", pinned)).toBeNull();
+    expect(blockedReason("http://[::1]:4000/", pinned)).toContain("not in OPENCODE_BROWSER_ALLOW_ORIGINS");
+
+    const anyPort = rules("::1", "");
+    expect(blockedReason("http://[::1]:3000/", anyPort)).toBeNull();
+    expect(blockedReason("http://[::1]:4000/", anyPort)).toBeNull();
+  });
 });

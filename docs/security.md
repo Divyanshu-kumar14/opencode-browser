@@ -22,6 +22,7 @@ that OpenCode loads. The earlier Rust daemon design is kept at the git tag
 | Agent → disk (uploads) | `core/files.ts` | only regular files inside `OPENCODE_BROWSER_UPLOAD_DIR` or the download folder, resolved through symlinks first; 50 MB per file |
 | Page → disk (downloads) | `core/files.ts` | saved to an owner-only folder (0700) as 0600 files under a single safe name |
 | Agent → sites | `core/site-rules.ts`, `core/site-guard.ts` | optional allow / deny host lists on every page load in agent tabs, including clicks, redirects and popups |
+| Agent → network (mocks) | `core/routes.ts`, `core/browser-session.ts` | `browse_route` rules live only on the calling session's owned tab (owner checked per turn), are capped (20/tab, 64 KB bodies, 10 s delays) and in memory only, and run after a SiteGuard check: a blocked navigation is handed to SiteGuard untouched, never fulfilled, aborted or delayed by a rule |
 | Session → session | `core/tab-tracker.ts`, `core/telemetry.ts` | each session sees and acts on only its own tabs and their errors; the user's tabs are never claimed, their dialogs are left for the user to answer, and their downloads are never copied |
 | Page → agent session | `injected/agent-hud.ts`, `core/presence.ts` | the HUD's Stop calls a host binding that only a trusted click reaches; the HUD removes the binding global before page scripts run |
 
@@ -120,7 +121,26 @@ with `OPENCODE_BROWSER_AX_FALLBACK=1`:
   transcript. Stack frames keep their `:line:col`.
 - The text of a console message is page-controlled and is not parsed; a URL
   inside the message text is not redacted.
-- Request and response bodies and headers are never captured.
+- Request bodies and headers are never captured. Response bodies are captured
+  only as bounded, redacted snippets of failed (4xx/5xx) text responses when a
+  call passes `includeErrorBodies` (see `core/error-body.ts`).
+
+### Network routes (`browse_route`)
+
+- A rule applies only to the calling session's active owned tab: rules are
+  keyed by page object, and the turn refuses a page the session does not own.
+  The user's tabs and other sessions' tabs are never routed.
+- SiteGuard keeps precedence for navigations. Playwright runs route handlers
+  last-registered-first, so the mock handler runs before SiteGuard's; for a
+  navigation SiteGuard would block, the mock handler immediately calls
+  `route.fallback()` and the blocked page is served as usual. A rule can
+  fulfill a navigation only to a site the rules allow.
+- Everything is bounded and in memory: at most 20 rules per tab, patterns of
+  500 characters matched by substring or a linear glob scan (never regex),
+  fulfill bodies of 64 KB, delays of at most 10 seconds. Rules vanish when
+  the tab closes or the browser resets.
+- `list` never prints fulfill bodies, and patterns are flattened and capped
+  before printing.
 
 ### Element-map diff baseline
 

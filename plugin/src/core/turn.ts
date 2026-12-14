@@ -11,6 +11,7 @@
 import type { ElementLine, ElementMapDiff, ScrollState, UnindexedFrame } from "../utils/formatter.ts";
 import { buildPagePayload, formatTelemetryDelta } from "../utils/formatter.ts";
 import type { Action } from "./action-engine.ts";
+import type { PatternType, RouteBehavior } from "./routes.ts";
 import type { WaitConditions } from "./wait.ts";
 
 export type NavigationAction = "goto" | "back" | "forward" | "reload";
@@ -53,6 +54,19 @@ type TurnVariants =
     readonly onlyErrors: boolean;
     readonly includeErrorBodies: boolean;
     readonly limit: number;
+  }
+  | {
+    readonly kind: "route";
+    readonly action: "add" | "list" | "clear";
+    readonly id?: string;
+    readonly pattern?: string;
+    readonly patternType?: PatternType;
+    readonly behavior?: RouteBehavior;
+    readonly status?: number;
+    readonly contentType?: string;
+    readonly body?: string;
+    readonly errorCode?: string;
+    readonly delayMs?: number;
   }
   | {
     readonly kind: "upload";

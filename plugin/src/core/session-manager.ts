@@ -32,6 +32,7 @@ import { Downloads } from "./files.ts";
 import { NetworkLog } from "./network-log.ts";
 import { NavigationWatch } from "./navigation-watch.ts";
 import { SiteGuard } from "./site-guard.ts";
+import { RouteManager } from "./routes.ts";
 import { parseSiteRules } from "./site-rules.ts";
 import { Presence } from "./presence.ts";
 import { PAGE_GLOBALS } from "./som.ts";
@@ -109,6 +110,8 @@ export class BrowserSessionManager {
   readonly dialogs: Dialogs;
   /** Keeps agent tabs to the allowed sites (when rules are set). */
   readonly sites: SiteGuard;
+  /** Per-tab network mock rules (browse_route); checked against the site rules first. */
+  readonly routes: RouteManager;
   /** Recent requests and console lines per tab (browse_network). */
   readonly network = new NetworkLog();
   /** Navigations no server has answered yet, across turns. */
@@ -142,6 +145,7 @@ export class BrowserSessionManager {
     this.dialogs = new Dialogs({ isOwned: owned, userPresent: () => this.presence.enabled });
     this.downloads = new Downloads(this.config.downloadDir, { isOwned: owned });
     this.sites = new SiteGuard(parseSiteRules(this.config.allowOrigins, this.config.denyOrigins));
+    this.routes = new RouteManager({ blockedReason: (url) => this.sites.reasonFor(url) });
     this.tabs = new TabTracker<Page>((page) => {
       this.telemetry.attach(page);
       this.dialogs.attach(page);
@@ -351,6 +355,8 @@ export class BrowserSessionManager {
     this.deathWatchArmed = false;
     this.tabs.reset();
     this.presence.discard();
+    // Mock rules belong to the dead browser's pages; drop them with it.
+    void this.routes.clearAll();
   }
 
   private browserReady(): boolean {

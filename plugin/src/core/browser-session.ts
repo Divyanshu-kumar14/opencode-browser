@@ -37,6 +37,7 @@ import { resolveViewport, viewportSizeOf } from "./viewport.ts";
 import { checkNavigationUrl, fingerprintUrl, redactUrl } from "./url-policy.ts";
 import { awaitChallenge, blockedNotice, DENIED_NOTICE, detectChallenge, HANDOFF_REASON, passedNotice } from "./challenge.ts";
 import { captureScreenshot, pixelsMatch } from "./crop.ts";
+import { formatRouteRule } from "./routes.ts";
 
 /** Who is asking: the OpenCode session whose tool call this turn serves. */
 export interface TurnContext {
@@ -53,7 +54,7 @@ export interface BrowserSession {
 /** What the turn loop needs from the process browser; the manager satisfies it. */
 export type SessionHost = Pick<
   BrowserSessionManager,
-  "ensureActivePage" | "openTabFor" | "runExclusive" | "getConfig" | "getTelemetry" | "getViewport" | "tabs" | "presence" | "dialogs" | "downloads" | "sites" | "sitesReady" | "network" | "navigation" | "takeIdleNotice"
+  "ensureActivePage" | "openTabFor" | "runExclusive" | "getConfig" | "getTelemetry" | "getViewport" | "tabs" | "presence" | "dialogs" | "downloads" | "sites" | "sitesReady" | "network" | "navigation" | "routes" | "takeIdleNotice"
 >;
 
 /** What one request kind's intent hands back to the shared turn sequence. */
@@ -267,6 +268,8 @@ export class PlaywrightBrowserSession implements BrowserSession {
         return this.whileActing(sessionId, () => this.uploadIntent(page, request));
       case "network":
         return Promise.resolve(this.networkIntent(page, request));
+      case "route":
+        return this.routeIntent(page, request, sessionId);
       case "navigate":
         return this.navigateIntent(page, request).then((intent) => this.withChallenge(page, intent, sessionId));
       case "act":
@@ -432,6 +435,67 @@ export class PlaywrightBrowserSession implements BrowserSession {
       annotate: false,
       notice: sections.join("\n"),
       metadata: { requests: requestCount, console: consoleCount },
+    };
+  }
+
+  /**
+   * browse_route: install, list or remove mock rules on this session's active
+   * tab. The owner check is defence in depth — `ensureActivePage` already
+   * handed this turn one of the session's own tabs, never a user tab.
+   */
+  private async routeIntent(
+    page: Page,
+    request: Extract<TurnRequest, { kind: "route" }>,
+    sessionId: string,
+  ): Promise<Intent> {
+    if (this.manager.tabs.ownerOf(page) !== sessionId) {
+      throw new InvalidInputError(
+        "browse_route: this tab is not owned by your session, so it cannot be routed",
+        "open your own tab with browse_tabs and route that one",
+      );
+    }
+    const routes = this.manager.routes;
+    if (request.action === "add") {
+      if (request.pattern === undefined || request.behavior === undefined) {
+        throw new InvalidInputError("browse_route: `add` needs `pattern` and `behavior`");
+      }
+      const rule = await routes.add(page, {
+        pattern: request.pattern,
+        patternType: request.patternType ?? "substring",
+        behavior: request.behavior,
+        ...(request.status === undefined ? {} : { status: request.status }),
+        ...(request.contentType === undefined ? {} : { contentType: request.contentType }),
+        ...(request.body === undefined ? {} : { body: request.body }),
+        ...(request.errorCode === undefined ? {} : { errorCode: request.errorCode }),
+        ...(request.delayMs === undefined ? {} : { delayMs: request.delayMs }),
+      });
+      return {
+        annotate: false,
+        notice: `Added network route on this tab:\n${formatRouteRule(rule)}`,
+        metadata: { routes: routes.list(page).length, routeId: rule.id },
+      };
+    }
+    if (request.action === "list") {
+      const rules = routes.list(page);
+      return {
+        annotate: false,
+        notice:
+          rules.length === 0
+            ? "No network routes on this tab."
+            : `## Network routes on this tab\n${rules.map(formatRouteRule).join("\n")}`,
+        metadata: { routes: rules.length },
+      };
+    }
+    const removed = await routes.clear(page, request.id);
+    return {
+      annotate: false,
+      notice:
+        request.id === undefined
+          ? `Cleared ${removed} network route${removed === 1 ? "" : "s"} from this tab.`
+          : removed === 1
+            ? `Removed route ${request.id} from this tab.`
+            : `No route ${request.id} on this tab.`,
+      metadata: { routes: routes.list(page).length },
     };
   }
 

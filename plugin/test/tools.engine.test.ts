@@ -70,6 +70,7 @@ describe("tool registration", () => {
       "wait",
       "tabs",
       "network",
+      "route",
       "upload",
       "handoff",
       "dialog",

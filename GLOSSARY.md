@@ -27,3 +27,7 @@ _Avoid_: annotations, labels
 **AX fallback**:
 The accessibility-tree path that puts controls from visible cross-origin iframes into the element map, so an embedded widget is actable by number without reading its document.
 _Avoid_: CDP indexing, cross-origin crawl
+
+**Route**:
+A per-tab mock rule (`browse_route`): requests whose URL matches a pattern are fulfilled with a canned response, aborted, or delayed, so a page's error, slow and offline states can be tested. Rules never override the site rules.
+_Avoid_: interceptor, stub, proxy

@@ -25,6 +25,7 @@ import * as tabsTool from "./tabs.ts";
 import * as handoffTool from "./handoff.ts";
 import * as uploadTool from "./upload.ts";
 import * as networkTool from "./network.ts";
+import * as routeTool from "./route.ts";
 import * as evaluateTool from "./evaluate.ts";
 import type { ToolCallContext, ToolDeps } from "./types.ts";
 import { isPassthrough } from "./passthrough.ts";
@@ -114,6 +115,12 @@ const tools: readonly AnyTool[] = [
     description: networkTool.description,
     schema: networkTool.schema,
     execute: networkTool.execute,
+  }),
+  defineTool({
+    name: "route",
+    description: routeTool.description,
+    schema: routeTool.schema,
+    execute: routeTool.execute,
   }),
   defineTool({
     name: "upload",

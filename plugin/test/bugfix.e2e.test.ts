@@ -94,8 +94,15 @@ describe("Group 1: security controls", () => {
   test("1.6 sensitive input values never reach the element map", async () => {
     if (!ready()) return;
     const out = text(await goto("/sensitive"));
+    // Assert on the map lines themselves: the whole output also carries the
+    // screenshot path, whose timestamp/random suffix can contain a short
+    // secret substring like "737" by chance.
+    const map = out
+      .split("\n")
+      .filter((l) => /^\[\d+\]/.test(l))
+      .join("\n");
     for (const secret of ["hunter2-secret", "4111111111111111", "737", "902113"]) {
-      expect(out).not.toContain(secret);
+      expect(map).not.toContain(secret);
     }
     expect(out.match(/value="\[redacted\]"/g)?.length).toBe(4);
   }, 30000);

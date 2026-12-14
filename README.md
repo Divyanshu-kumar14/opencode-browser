@@ -133,6 +133,7 @@ All tools live in the `browse` namespace (`browser` is reserved for OpenCode's b
 | `browse_dialog` | choose how the next alert, confirm or prompt is answered | element map, screenshot |
 | `browse_upload` | put files into a file input or the picker a button opens | element map, screenshot |
 | `browse_network` | list recent requests and console lines | request and console lists |
+| `browse_route` | mock, fail or delay this tab's requests by URL pattern (`add` / `list` / `clear`) | the tab's route rules, element map, screenshot |
 | `browse_handoff` | hand the tab to the user for sign-in, MFA, a CAPTCHA or a payment | a note to wait for the user |
 | `browse_eval` | run JavaScript in the page (asks for permission) | the value, screenshot |
 
@@ -140,6 +141,10 @@ Notes:
 - **Screenshots:** any tool that returns the page accepts `screenshot: false` to save tokens.
 - **Dialogs:** alerts are accepted and confirms and prompts dismissed by default. Every answer is
   reported, so the page never freezes.
+- **Routes:** `browse_route add` installs one rule on the active tab (`fulfill` with a status/body,
+  `abort` with an error code, or `delay` before the real request continues). The newest matching
+  rule wins. Rules never override the site rules, never touch another session's or your tabs, and
+  disappear when the tab closes. They exist for QA of error, slow and offline states.
 - **Downloads** are saved and reported in the turn that started them, or the next turn if the
   browser starts the download late.
 - **Iframes:** same-origin frames and visible cross-origin frames appear in the element map marked

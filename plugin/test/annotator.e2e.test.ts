@@ -75,7 +75,23 @@ document.getElementById("shadow-label-host").attachShadow({ mode: "open" }).inne
 
 const LINK_TEXT_HTML = `<!doctype html><title>Link text</title>
 <a href="/pricing?token=secret">Pricing</a>
-<a href="/pricing?token=secret" style="display:inline-block;width:120px;height:30px"></a>`;// 5 000 rows below the fold (20 000 interactive candidates) plus 144 visible
+<a href="/pricing?token=secret" style="display:inline-block;width:120px;height:30px"></a>`;
+
+// A label over an unrelated control is an overlay; a label wrapping its own
+// control (with a ::before surface above it) is that control's own surface.
+const LABEL_OVERLAY_HTML = `<!doctype html><title>Label overlay</title>
+<style>
+  .wrap { position: relative; width: 220px; height: 44px; margin-bottom: 12px; }
+  .wrap button { position: absolute; inset: 0; }
+  .wrap label { position: absolute; inset: 0; display: block; background: rgba(255,0,0,.15); }
+  label.own { position: relative; display: block; width: 220px; height: 44px; }
+  label.own::before { content: ""; position: absolute; inset: 0; z-index: 1; }
+  label.own input { position: absolute; left: 10px; top: 10px; width: 20px; height: 20px; }
+</style>
+<div class="wrap"><button>Hidden target</button><label>Overlay</label></div>
+<label class="own">Own control<input type="checkbox"></label>`;
+
+// 5 000 rows below the fold (20 000 interactive candidates) plus 144 visible
 // buttons: the map must still be the visible 100, and indexing must not
 // resolve style for anything off screen.
 const FEED_HTML = `<!doctype html><title>Feed</title>
@@ -101,6 +117,7 @@ const FIXTURES = new Map<string, string>([
   ["/nested-shadow", NESTED_SHADOW_HTML],
   ["/odd-id", ODD_ID_HTML],
   ["/link-text", LINK_TEXT_HTML],
+  ["/label-overlay", LABEL_OVERLAY_HTML],
   ["/feed", FEED_HTML],
   ["/links", LINKS_HTML],
 ]);
@@ -225,6 +242,12 @@ describe("element map", () => {
     if (!handle) return;
     await open("link-text");
     expect((await elementMap()).map((r) => r.label).sort()).toEqual(["/pricing", "Pricing"]);
+  }, 30000);
+
+  test("a label over an unrelated control occludes it, but a label around its own control does not", async () => {
+    if (!handle) return;
+    await open("label-overlay");
+    expect((await elementMap()).map((r) => r.label)).toEqual(["Own control"]);
   }, 30000);
 
   test("off-screen candidates never resolve style, and the visible cap is ordered", async () => {

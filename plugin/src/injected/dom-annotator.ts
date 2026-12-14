@@ -260,16 +260,12 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     if (top === el) return false;
     if (composedContains(el, top)) return false;
     if (isAgentChrome(top)) return false;
-    // ancestor <label> covering the input is OK
+    // A <label> wrapping the target is its own control surface; a label over
+    // an unrelated element is an overlay like any other.
     let anc = top;
     while (anc && anc !== doc.documentElement){
       if (anc === el) return false;
-      if (anc.tagName === "LABEL") {
-        // label covering its own control is fine
-        const ctrl = anc.querySelector("input,select,textarea");
-        if (ctrl && el.contains(ctrl)) return false;
-        return false;
-      }
+      if (anc.tagName === "LABEL" && anc.contains(el)) return false;
       anc = anc.parentElement;
     }
     // within the same interactive control group -> not occluded

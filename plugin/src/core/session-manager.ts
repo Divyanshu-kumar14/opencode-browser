@@ -98,9 +98,9 @@ export class BrowserSessionManager {
 
   /** Resolves once every owned tab has its site rules in place. */
   async sitesReady(): Promise<void> {
-    const pending = [...this.pendingGuards];
-    this.pendingGuards.clear();
-    await Promise.all(pending);
+    // Guards remove themselves on settle; loop in case another one starts
+    // while we are awaiting the current batch.
+    while (this.pendingGuards.size > 0) await Promise.all([...this.pendingGuards]);
   }
 
   /** True when attached to a browser the user runs (CDP), not one this plugin launched. */
@@ -149,7 +149,9 @@ export class BrowserSessionManager {
       this.installPageScripts(page);
     }, (page) => {
       // Only a session's own tabs are filtered; the user's are left alone.
-      this.pendingGuards.add(this.sites.guard(page));
+      const job = this.sites.guard(page);
+      this.pendingGuards.add(job);
+      void job.finally(() => this.pendingGuards.delete(job));
     });
   }
 

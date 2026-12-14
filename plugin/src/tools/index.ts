@@ -27,6 +27,7 @@ import * as uploadTool from "./upload.ts";
 import * as networkTool from "./network.ts";
 import * as routeTool from "./route.ts";
 import * as stateTool from "./state.ts";
+import * as traceTool from "./trace.ts";
 import * as evaluateTool from "./evaluate.ts";
 import type { ToolCallContext, ToolDeps } from "./types.ts";
 import { isPassthrough } from "./passthrough.ts";
@@ -128,6 +129,12 @@ const tools: readonly AnyTool[] = [
     description: stateTool.description,
     schema: stateTool.schema,
     execute: stateTool.execute,
+  }),
+  defineTool({
+    name: "trace",
+    description: traceTool.description,
+    schema: traceTool.schema,
+    execute: traceTool.execute,
   }),
   defineTool({
     name: "upload",

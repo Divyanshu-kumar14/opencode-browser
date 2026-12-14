@@ -35,3 +35,7 @@ _Avoid_: interceptor, stub, proxy
 **Storage state**:
 A named snapshot of the profile's cookies and localStorage (`browse_state`), saved to an owner-only file so a signed-in session can be restored or swapped for another account's snapshot. Loading replaces the current cookies/localStorage of every agent tab.
 _Avoid_: session dump, cookie jar, backup
+
+**Trace**:
+A Playwright recording (`browse_trace`) of the browser context — per-action screenshots, DOM snapshots, network and console — saved as an owner-only zip for the Trace Viewer when a flow is flaky or times out.
+_Avoid_: video, replay, recording

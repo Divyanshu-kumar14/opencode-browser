@@ -34,11 +34,17 @@ export function isInvalidInputError(error: unknown): error is InvalidInputError 
  */
 export class TurnTimeoutError extends Error {
   readonly code = "TURN_TIMEOUT";
-  readonly hint = "take a browse_snapshot to see the page as it is now, then continue";
+  readonly hint: string;
+  readonly ms: number;
 
-  constructor(ms: number) {
+  constructor(ms: number, tracePath?: string) {
     super(`the browser turn did not finish in ${Math.round(ms / 1000)}s; the page state is unknown, call browse_snapshot`);
     this.name = "TurnTimeoutError";
+    this.ms = ms;
+    this.hint =
+      tracePath !== undefined
+        ? `a trace of the timed-out turn was saved to ${tracePath}; take a browse_snapshot to see the page as it is now, then continue`
+        : "take a browse_snapshot to see the page as it is now, then continue";
   }
 }
 

@@ -135,6 +135,7 @@ All tools live in the `browse` namespace (`browser` is reserved for OpenCode's b
 | `browse_network` | list recent requests and console lines | request and console lists |
 | `browse_route` | mock, fail or delay this tab's requests by URL pattern (`add` / `list` / `clear`) | the tab's route rules, element map, screenshot |
 | `browse_state` | save, load, list or delete named auth snapshots (cookies + localStorage) | name and counts only, element map, screenshot |
+| `browse_trace` | record a Playwright trace (`start` / `stop` / `status`) for the Trace Viewer | trace path, size and duration |
 | `browse_handoff` | hand the tab to the user for sign-in, MFA, a CAPTCHA or a payment | a note to wait for the user |
 | `browse_eval` | run JavaScript in the page (asks for permission) | the value, screenshot |
 
@@ -150,6 +151,11 @@ Notes:
   in an owner-only folder (`0700`/`0600`); `load` restores it (replacing the current cookies and
   localStorage for every agent tab), `list` shows names/sizes only, `delete` removes one. Values
   are never printed. Save/load are unavailable while attached to your own browser.
+- **Traces:** `browse_trace start` begins a Playwright recording (screenshots, DOM snapshots,
+  network, console) of the whole browser context; `stop` saves it as an owner-only zip under
+  `traces/` in the screenshot folder, pruned after a day or 128 MB. Open it with
+  `npx playwright show-trace <path>`. If a turn times out while recording, the trace is saved
+  automatically and the error says where. Unavailable while attached to your own browser.
 - **Downloads** are saved and reported in the turn that started them, or the next turn if the
   browser starts the download late.
 - **Iframes:** same-origin frames and visible cross-origin frames appear in the element map marked

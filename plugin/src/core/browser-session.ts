@@ -54,7 +54,7 @@ export interface BrowserSession {
 /** What the turn loop needs from the process browser; the manager satisfies it. */
 export type SessionHost = Pick<
   BrowserSessionManager,
-  "ensureActivePage" | "openTabFor" | "runExclusive" | "getConfig" | "getTelemetry" | "getViewport" | "tabs" | "presence" | "dialogs" | "downloads" | "sites" | "sitesReady" | "network" | "navigation" | "routes" | "states" | "takeIdleNotice"
+  "ensureActivePage" | "openTabFor" | "runExclusive" | "getConfig" | "getTelemetry" | "getViewport" | "tabs" | "presence" | "dialogs" | "downloads" | "sites" | "sitesReady" | "network" | "navigation" | "routes" | "states" | "traces" | "takeIdleNotice"
 >;
 
 /** What one request kind's intent hands back to the shared turn sequence. */
@@ -114,7 +114,31 @@ export class PlaywrightBrowserSession implements BrowserSession {
    */
   turn(request: TurnRequest, context: TurnContext = {}): Promise<ToolResult> {
     const sessionId = context.sessionId ?? UNKNOWN_SESSION;
-    return this.manager.runExclusive(() => this.withDeadline(this.runTurn(request, sessionId)), sessionId);
+    return this.manager.runExclusive(async () => {
+      try {
+        return await this.withDeadline(this.runTurn(request, sessionId));
+      } catch (error) {
+        // A trace that was recording when this turn timed out is exactly the
+        // evidence needed to debug it: save it (bounded) and say where.
+        if (error instanceof TurnTimeoutError) {
+          const tracePath = await this.autoSaveTrace().catch(() => null);
+          if (tracePath !== null) throw new TurnTimeoutError(error.ms, tracePath);
+        }
+        throw error;
+      }
+    }, sessionId);
+  }
+
+  /** Stop and save an active trace after a turn timeout; null when none is recording or saving fails. */
+  private async autoSaveTrace(): Promise<string | null> {
+    try {
+      const traces = this.manager.traces;
+      if (traces === undefined || traces === null || !traces.status().active) return null;
+      const info = await orNullAfter(traces.stop(), 5000);
+      return info?.path ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -272,6 +296,8 @@ export class PlaywrightBrowserSession implements BrowserSession {
         return this.routeIntent(page, request, sessionId);
       case "state":
         return this.stateIntent(page, request);
+      case "trace":
+        return this.traceIntent(page, request);
       case "navigate":
         return this.navigateIntent(page, request).then((intent) => this.withChallenge(page, intent, sessionId));
       case "act":
@@ -551,6 +577,54 @@ export class PlaywrightBrowserSession implements BrowserSession {
         ? `Deleted saved storage state "${request.name}".`
         : `No saved storage state named "${request.name}".`,
       metadata: { stateName: request.name, deleted: removed },
+    };
+  }
+
+  /**
+   * browse_trace: start/stop/status for trace recording. Output carries only
+   * paths, sizes and durations — never trace contents.
+   */
+  private async traceIntent(
+    page: Page,
+    request: Extract<TurnRequest, { kind: "trace" }>,
+  ): Promise<Intent> {
+    void page;
+    const traces = this.manager.traces;
+    if (request.action === "start") {
+      const { startedAt } = await traces.start();
+      return {
+        annotate: false,
+        notice: `Trace recording started (${new Date(startedAt).toISOString().slice(0, 19).replace("T", " ")} UTC). Call browse_trace stop to save it.`,
+        metadata: { tracing: true, startedAt },
+      };
+    }
+    if (request.action === "stop") {
+      const info = await traces.stop();
+      return {
+        annotate: false,
+        notice: `Trace saved to ${info.path} (${formatBytes(info.bytes)}, recorded ${formatSeconds(info.durationMs)}). Open it in the Trace Viewer with: npx playwright show-trace ${info.path}`,
+        metadata: { tracing: false, tracePath: info.path, traceBytes: info.bytes, durationMs: info.durationMs },
+      };
+    }
+    const status = traces.status();
+    const saved = traces.list();
+    const lines: string[] = [
+      status.active
+        ? `Recording since ${new Date(status.startedAt ?? 0).toISOString().slice(0, 19).replace("T", " ")} UTC.`
+        : "No trace is recording.",
+    ];
+    if (saved.length > 0) {
+      lines.push(
+        "## Saved traces",
+        ...saved.map(
+          (t) => `- ${t.name} (saved ${new Date(t.savedAtMs).toISOString().slice(0, 19).replace("T", " ")} UTC, ${formatBytes(t.sizeBytes)})`,
+        ),
+      );
+    }
+    return {
+      annotate: false,
+      notice: lines.join("\n"),
+      metadata: { tracing: status.active, traces: saved.map((t) => t.name) },
     };
   }
 
@@ -972,6 +1046,11 @@ function orNullAfter<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return Promise.race([promise, deadline]).finally(() => {
     if (timer !== undefined) clearTimeout(timer);
   });
+}
+
+/** Human-readable duration for trace reports. */
+function formatSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)}s`;
 }
 
 /** Human-readable byte count for state listings (metadata only, never contents). */

@@ -34,6 +34,7 @@ import { NavigationWatch } from "./navigation-watch.ts";
 import { SiteGuard } from "./site-guard.ts";
 import { RouteManager } from "./routes.ts";
 import { StorageStateManager } from "./storage-state.ts";
+import { TraceController } from "./tracing.ts";
 import { parseSiteRules } from "./site-rules.ts";
 import { Presence } from "./presence.ts";
 import { PAGE_GLOBALS } from "./som.ts";
@@ -115,6 +116,8 @@ export class BrowserSessionManager {
   readonly routes: RouteManager;
   /** Named auth snapshots (browse_state) in `<profileDir>/state`, owner-only. */
   readonly states: StorageStateManager;
+  /** On-demand trace recording (browse_trace) in `<screenshotDir>/traces`, owner-only. */
+  readonly traces: TraceController;
   /** Recent requests and console lines per tab (browse_network). */
   readonly network = new NetworkLog();
   /** Navigations no server has answered yet, across turns. */
@@ -154,6 +157,12 @@ export class BrowserSessionManager {
       getContext: () => this.context,
       // Attached to the user's browser, the context is not ours alone:
       // loading a snapshot would rewrite its cookies.
+      enabled: () => !this.attached,
+    });
+    this.traces = new TraceController({
+      dir: path.join(this.config.screenshotDir, "traces"),
+      getContext: () => this.context,
+      // A trace of the shared context would record the user's own tabs.
       enabled: () => !this.attached,
     });
     this.tabs = new TabTracker<Page>((page) => {
@@ -367,6 +376,8 @@ export class BrowserSessionManager {
     this.presence.discard();
     // Mock rules belong to the dead browser's pages; drop them with it.
     void this.routes.clearAll();
+    // An unsaved trace belongs to the dead browser too; discard it.
+    void this.traces.discard();
   }
 
   private browserReady(): boolean {

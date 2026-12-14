@@ -74,6 +74,10 @@ type TurnVariants =
     readonly name?: string;
   }
   | {
+    readonly kind: "trace";
+    readonly action: "start" | "stop" | "status";
+  }
+  | {
     readonly kind: "upload";
     readonly elementId?: number;
     readonly selector?: string;

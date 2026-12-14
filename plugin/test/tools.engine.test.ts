@@ -72,6 +72,7 @@ describe("tool registration", () => {
       "network",
       "route",
       "state",
+      "trace",
       "upload",
       "handoff",
       "dialog",

@@ -24,6 +24,7 @@ that OpenCode loads. The earlier Rust daemon design is kept at the git tag
 | Agent → sites | `core/site-rules.ts`, `core/site-guard.ts` | optional allow / deny host lists on every page load in agent tabs, including clicks, redirects and popups |
 | Agent → network (mocks) | `core/routes.ts`, `core/browser-session.ts` | `browse_route` rules live only on the calling session's owned tab (owner checked per turn), are capped (20/tab, 64 KB bodies, 10 s delays) and in memory only, and run after a SiteGuard check: a blocked navigation is handed to SiteGuard untouched, never fulfilled, aborted or delayed by a rule |
 | Agent → auth snapshots | `core/storage-state.ts` | `browse_state` files hold live cookies/localStorage: strictly validated names (no traversal), `0700` dir / `0600` files under the profile dir, contents structurally validated and size-capped before restore, values never printed (counts and names only); save/load refused while attached to the user's browser |
+| Agent → trace recording | `core/tracing.ts`, `core/browser-session.ts` | `browse_trace` zips hold full page snapshots/network/screenshots: saved `0600` inside a `0700` `traces/` folder with 24 h / 128 MB retention pruning, one recording at a time, discarded unsaved on browser close/reset; start/stop refused while attached to the user's browser so their tabs are never recorded; a timed-out turn auto-saves its trace (bounded 5 s) and names the path in the error hint |
 | Session → session | `core/tab-tracker.ts`, `core/telemetry.ts` | each session sees and acts on only its own tabs and their errors; the user's tabs are never claimed, their dialogs are left for the user to answer, and their downloads are never copied |
 | Page → agent session | `injected/agent-hud.ts`, `core/presence.ts` | the HUD's Stop calls a host binding that only a trusted click reaches; the HUD removes the binding global before page scripts run |
 
@@ -160,6 +161,21 @@ with `OPENCODE_BROWSER_AX_FALLBACK=1`:
   themselves are never shown to any session.
 - While attached to the user's browser (`OPENCODE_BROWSER_CDP_URL`), save
   and load are refused rather than rewriting a context that is not ours.
+
+### Traces (`browse_trace`)
+
+- Traces are written to `traces/` inside the screenshot directory (`0700`,
+  files tightened to `0600` after Playwright writes them) and pruned like
+  screenshots: older than a day, or beyond 128 MB total, oldest first. The
+  trace just written is never pruned.
+- A trace covers the whole context — every agent tab's snapshots, requests
+  and screenshots — so it is sensitive like a screenshot folder, only more
+  so. Treat a trace zip as a credential-bearing artifact.
+- Recording is refused while attached to the user's browser; in the plugin's
+  own browser it records only agent tabs (the context holds nothing else).
+- Closing or resetting the browser discards an unsaved recording. A turn
+  timeout instead saves it automatically (bounded wait) and reports the
+  path in the error hint, so a hung flow still leaves evidence.
 
 ### Element-map diff baseline
 

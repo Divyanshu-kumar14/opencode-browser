@@ -26,6 +26,10 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
   const ATTR = ${JSON.stringify(SOM_ATTRIBUTE)};
   const HUD_TAG = ${JSON.stringify(HUD_TAG)};
   const LABEL_MAX = 60;
+  // Bounded scan for scroll containers outside the element map.
+  const SCROLL_SCAN_NODES = 4000;
+  const SCROLL_SCAN_MS = 8;
+  const MAX_SCROLL_CONTAINERS = 6;
   const SELECTOR =
     'a[href],button,input:not([type="hidden"]),textarea,select,summary,details,' +
     '[role],[contenteditable="true"],[onclick],[tabindex]';
@@ -196,7 +200,76 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     const r = absRect(el, local);
     return { x: r.x, y: r.y, width: r.width, height: r.height,
              centerX: r.x + r.width / 2, centerY: r.y + r.height / 2,
-             localX: local.x + local.width / 2, localY: local.y + local.height / 2 };
+             localX: local.x + local.width / 2, localY: local.y + local.height / 2,
+             overflowY: style.overflowY };
+  }
+
+  // A vertically scrollable box's position within itself, or null. The
+  // overflow-y read by visibleRect is passed in so no style is resolved
+  // twice; scrollHeight can exceed clientHeight for clipped content that
+  // cannot move, so the computed overflow still decides.
+  function scrollMetricsOf(el, overflowY){
+    if (!el || !el.scrollHeight || !el.clientHeight) return null;
+    const scrollHeight = el.scrollHeight, height = el.clientHeight;
+    if (!(scrollHeight > height + 1)) return null;
+    let overflow = overflowY;
+    if (overflow === undefined){
+      try { overflow = winOf(el).getComputedStyle(el).overflowY; } catch { return null; }
+    }
+    if (overflow !== "auto" && overflow !== "scroll" && overflow !== "overlay") return null;
+    const maxY = Math.max(0, scrollHeight - height);
+    const y = Math.min(maxY, Math.max(0, el.scrollTop || 0));
+    return { y: y, maxY: maxY, height: height, scrollHeight: scrollHeight,
+             percent: maxY > 0 ? Math.round((y / maxY) * 100) : 100 };
+  }
+
+  // The top document's position. An unscrollable page is 0/0 at 100%.
+  function topScrollMetrics(){
+    const root = document.scrollingElement || document.documentElement;
+    const height = Math.max(0, (root && root.clientHeight) || 0);
+    const scrollHeight = Math.max(height, (root && root.scrollHeight) || 0);
+    const maxY = Math.max(0, scrollHeight - height);
+    const y = Math.min(maxY, Math.max(0, (root && root.scrollTop) || window.scrollY || 0));
+    return { y: y, maxY: maxY, height: height, scrollHeight: scrollHeight,
+             percent: maxY > 0 ? Math.round((y / maxY) * 100) : 100, containers: [] };
+  }
+
+  // Scrollable boxes with no [1..N] line, bounded in nodes and time: a page
+  // can have thousands of nodes, and an unbounded scan would stall perception.
+  function findScrollContainers(size, roots){
+    const found = [];
+    const startedAt = Date.now();
+    let inspected = 0;
+    for (const root of roots){
+      if (!root || typeof root.createTreeWalker !== "function") continue;
+      const owner = root.nodeType === 9 ? root : (root.ownerDocument || document);
+      let walker = null;
+      try { walker = owner.createTreeWalker(root, 1 /* SHOW_ELEMENT */); } catch { continue; }
+      for (let el = walker.nextNode(); el; el = walker.nextNode()){
+        if (found.length >= MAX_SCROLL_CONTAINERS) return found;
+        if (inspected >= SCROLL_SCAN_NODES) return found;
+        inspected += 1;
+        if ((inspected & 63) === 0 && Date.now() - startedAt > SCROLL_SCAN_MS) return found;
+        if (el.getAttribute(ATTR)) continue; // already has an element-map line
+        if (el === document.documentElement || el === document.scrollingElement) continue;
+        if (isAgentChrome(el)) continue;
+        // Geometry before style: an off-screen node keeps its style unresolved.
+        const local = el.getBoundingClientRect();
+        if (local.width < 4 || local.height < 4) continue;
+        if (!intersectsViewport(local, 0, size)) continue;
+        const rect = visibleRect(el, local);
+        if (!rect) continue;
+        const metrics = scrollMetricsOf(el, rect.overflowY);
+        if (!metrics) continue;
+        found.push({
+          selector: cssSelector(el), label: labelOf(el),
+          y: metrics.y, maxY: metrics.maxY, height: metrics.height,
+          scrollHeight: metrics.scrollHeight, percent: metrics.percent,
+          width: Math.round(rect.width), boxHeight: Math.round(rect.height),
+        });
+      }
+    }
+    return found;
   }
 
   function intersectsViewport(rect, buffer = 50, size){
@@ -395,11 +468,15 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
         inFrame: el.ownerDocument !== document,
         selectorFallback: cssSelector(el),
       };
+      const scroll = scrollMetricsOf(el, rect.overflowY);
+      if (scroll) entry.scroll = scroll;
       out.push(entry);
       byId.set(id, el);
     }
     indexed = out;
-    return { elements: out, count: out.length, capped: rects.length > MAX_ELEMENTS, frames: crossOrigin };
+    const pageScroll = topScrollMetrics();
+    pageScroll.containers = findScrollContainers(size, searchedRoots);
+    return { elements: out, count: out.length, capped: rects.length > MAX_ELEMENTS, frames: crossOrigin, scroll: pageScroll };
   }
 
   function cssSelector(el){

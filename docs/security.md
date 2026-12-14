@@ -15,7 +15,7 @@ that OpenCode loads. The earlier Rust daemon design is kept at the git tag
 |---|---|---|
 | Agent → navigation | `core/url-policy.ts`, `core/browser-session.ts` | scheme allowlist on `browse_navigate goto` |
 | Agent → page JS | `tools/evaluate.ts`, `index.ts` | `browser_eval` permission prompt, eval timeout |
-| Page → agent | `injected/dom-annotator.ts`, `core/telemetry.ts` | sensitive-input and URL redaction; page text is data, never instructions |
+| Page → agent | `injected/dom-annotator.ts`, `core/telemetry.ts` | sensitive-input and URL redaction; scroll geometry is numbers only; page text is data, never instructions |
 | Local user → screenshots | `core/perception.ts` | owner-only directory and files |
 | Agent → disk (uploads) | `core/files.ts` | only regular files inside `OPENCODE_BROWSER_UPLOAD_DIR` or the download folder, resolved through symlinks first; 50 MB per file |
 | Page → disk (downloads) | `core/files.ts` | saved to an owner-only folder (0700) as 0600 files under a single safe name |
@@ -65,6 +65,23 @@ cookies visible to JS, call same-origin APIs, and post data anywhere.
   value is never used as the element's label.
 - Redaction happens inside the page, so the plaintext never crosses the CDP
   connection as part of the element map.
+
+### Scroll geometry
+
+- Every element map reports where the top-level viewport sits
+  (`scrollY`, the maximum, and a percentage), marks indexed elements that
+  scroll vertically, and lists up to six scrollable containers outside the map
+  by CSS selector, label, position, and size.
+- Only numbers, the computed `overflow-y`, selectors, and labels the element
+  map already shows cross the CDP connection. No input values, no scroll
+  offsets from closed shadow roots (unreachable), and no other page text.
+- The container scan is bounded (4 000 nodes, 8 ms); the top-level line is read
+  in constant time, so a huge page cannot stall perception.
+- The page can replace `__opencodeSom` and return forged geometry. The host
+  re-types every number to a finite value, truncates labels and selectors,
+  drops containers without a selector, caps the list at six, and clamps
+  position and percentage before formatting. Geometry is data, never
+  instructions.
 
 ### Console and network telemetry
 

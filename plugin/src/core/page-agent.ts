@@ -13,7 +13,12 @@
 
 import type { Page } from "playwright";
 import { AGENT_HUD_SCRIPT, makeDomAnnotatorScript } from "../injected/index.ts";
-import type { ElementLine, UnindexedFrame } from "../utils/formatter.ts";
+import {
+  MAX_SCROLL_CONTAINERS,
+  type ElementLine,
+  type ScrollState,
+  type UnindexedFrame,
+} from "../utils/formatter.ts";
 import { PAGE_GLOBALS } from "./som.ts";
 
 export { PAGE_GLOBALS };
@@ -75,19 +80,74 @@ export const hud = {
 };
 
 /**
- * Re-index the page into a fresh [1..N] element map, plus the cross-origin
- * frames on screen. Navigation errors propagate.
+ * Longest page-controlled string kept from a scroll container's selector or
+ * label.
  */
-export async function indexPage(page: Evaluator): Promise<{ elements: ElementLine[]; frames: UnindexedFrame[] }> {
+const CONTAINER_TEXT_MAX = 200;
+
+function finite(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.slice(0, CONTAINER_TEXT_MAX) : "";
+}
+
+/**
+ * Normalize the page-side scroll block. It is page JavaScript (a page may
+ * replace `__opencodeSom`), so every field is re-typed and bounded before it
+ * reaches the formatter.
+ */
+function scrollStateOf(raw: unknown): ScrollState | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const rec = raw as Record<string, unknown>;
+  const containers = Array.isArray(rec.containers)
+    ? rec.containers
+        .filter((c): c is Record<string, unknown> => !!c && typeof c === "object")
+        .map((c) => ({
+          selector: text(c.selector),
+          ...(text(c.label) ? { label: text(c.label) } : {}),
+          y: finite(c.y),
+          maxY: finite(c.maxY),
+          height: finite(c.height),
+          scrollHeight: finite(c.scrollHeight),
+          percent: finite(c.percent),
+          width: finite(c.width),
+          boxHeight: finite(c.boxHeight),
+        }))
+        .filter((c) => c.selector !== "")
+        .slice(0, MAX_SCROLL_CONTAINERS)
+    : [];
+  return {
+    y: finite(rec.y),
+    maxY: finite(rec.maxY),
+    height: finite(rec.height),
+    scrollHeight: finite(rec.scrollHeight),
+    percent: finite(rec.percent),
+    ...(containers.length > 0 ? { containers } : {}),
+  };
+}
+
+/**
+ * Re-index the page into a fresh [1..N] element map, plus the cross-origin
+ * frames on screen and the viewport scroll state. Navigation errors propagate.
+ */
+export async function indexPage(page: Evaluator): Promise<{
+  elements: ElementLine[];
+  frames: UnindexedFrame[];
+  scroll?: ScrollState;
+}> {
   const indexed: unknown = await page.evaluate((names: Names) => {
     const s = (globalThis as unknown as Record<string, any>)[names.som];
     if (!s) return { elements: [] };
     return s.indexPage();
   }, PAGE_GLOBALS);
-  const rec = indexed as { elements?: unknown; frames?: unknown } | null;
+  const rec = indexed as { elements?: unknown; frames?: unknown; scroll?: unknown } | null;
+  const scroll = scrollStateOf(rec?.scroll);
   return {
     elements: Array.isArray(rec?.elements) ? (rec.elements as ElementLine[]) : [],
     frames: Array.isArray(rec?.frames) ? (rec.frames as UnindexedFrame[]) : [],
+    ...(scroll === undefined ? {} : { scroll }),
   };
 }
 

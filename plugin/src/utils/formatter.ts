@@ -6,6 +6,32 @@
 
 import { IMPLICIT_ROLE_BY_TAG } from "../core/som.ts";
 
+export interface ScrollMetrics {
+  /** scrollTop, clamped to [0, maxY]. */
+  readonly y: number;
+  /** scrollHeight - clientHeight, at least 0. */
+  readonly maxY: number;
+  readonly height: number;
+  readonly scrollHeight: number;
+  /** y / maxY, 0-100 (100 when nothing scrolls). */
+  readonly percent: number;
+}
+
+/** A vertically scrollable container outside the [1..N] element map. */
+export interface ScrollableContainer extends ScrollMetrics {
+  readonly selector: string;
+  readonly label?: string;
+  /** Bounding-box width in CSS px. */
+  readonly width: number;
+  /** Bounding-box height in CSS px. */
+  readonly boxHeight: number;
+}
+
+/** Top-level viewport scroll state plus nested scroll containers. */
+export interface ScrollState extends ScrollMetrics {
+  readonly containers?: readonly ScrollableContainer[];
+}
+
 export interface ElementLine {
   readonly id: number;
   readonly tag: string;
@@ -17,6 +43,8 @@ export interface ElementLine {
   readonly disabled?: boolean;
   /** The element lives in a same-origin iframe. */
   readonly inFrame?: boolean;
+  /** Present when the element itself scrolls vertically. */
+  readonly scroll?: ScrollMetrics;
 }
 
 /** A visible cross-origin frame: listed by origin, contents not readable. */
@@ -52,19 +80,38 @@ function redundantRole(tag: string, role: string): boolean {
   return role === "" || role === tag || role === IMPLICIT_ROLE_BY_TAG[tag];
 }
 
+/** `y/max (percent)`, with page-controlled numbers clamped before display. */
+export function formatScrollMetrics(metrics: ScrollMetrics): string {
+  const maxY = Math.max(0, Math.round(metrics.maxY));
+  const y = Math.min(maxY, Math.max(0, Math.round(metrics.y)));
+  const percent = maxY <= 0 ? 100 : Math.min(100, Math.max(0, Math.round((y / maxY) * 100)));
+  return `${y}/${maxY} (${percent}%)`;
+}
+
+function formatElementLine(el: ElementLine): string {
+  const label = el.label ? ` "${escapeQuote(el.label)}"` : "";
+  const value = el.value ? ` value="${escapeHtml(el.value)}"` : "";
+  const href = el.tag === "a" && el.href ? ` href="${escapeHtml(el.href)}"` : "";
+  const attrs = el.tag === "a" ? href : value;
+  const role = redundantRole(el.tag, el.role) ? "" : ` role="${escapeHtml(el.role)}"`;
+  const disabled = el.disabled ? " disabled" : "";
+  const frame = el.inFrame ? " (in frame)" : "";
+  const scroll = el.scroll ? ` scroll=${formatScrollMetrics(el.scroll)}` : "";
+  return `[${el.id}] <${el.tag}${attrs}${role}${disabled}>${label}${frame}${scroll}`;
+}
+
 export function formatElementMap(elements: readonly ElementLine[]): string {
   if (elements.length === 0) return "(no interactive elements in viewport)";
-  const lines = elements.map((el) => {
-    const label = el.label ? ` "${escapeQuote(el.label)}"` : "";
-    const value = el.value ? ` value="${escapeHtml(el.value)}"` : "";
-    const href = el.tag === "a" && el.href ? ` href="${escapeHtml(el.href)}"` : "";
-    const attrs = el.tag === "a" ? href : value;
-    const role = redundantRole(el.tag, el.role) ? "" : ` role="${escapeHtml(el.role)}"`;
-    const disabled = el.disabled ? " disabled" : "";
-    const frame = el.inFrame ? " (in frame)" : "";
-    return `[${el.id}] <${el.tag}${attrs}${role}${disabled}>${label}${frame}`;
-  });
-  return lines.join("\n");
+  return elements.map(formatElementLine).join("\n");
+}
+
+/** Payloads list at most this many containers outside the element map. */
+export const MAX_SCROLL_CONTAINERS = 6;
+
+function formatScrollContainer(c: ScrollableContainer): string {
+  const label = c.label ? ` "${escapeQuote(c.label)}"` : "";
+  const size = `${Math.max(0, Math.round(c.width))}x${Math.max(0, Math.round(c.boxHeight))}`;
+  return `- ${sanitizePageText(c.selector)}${label} y=${formatScrollMetrics(c)} ${size}`;
 }
 
 export function formatTelemetryDelta(events: readonly { readonly type: string; readonly text: string }[]): string {
@@ -77,6 +124,8 @@ export interface PagePayloadOptions {
   readonly url: string;
   readonly title?: string;
   readonly elements: readonly ElementLine[];
+  /** Top-level viewport position and nested scroll containers. */
+  readonly scroll?: ScrollState;
   /** Cross-origin frames on screen, whose contents are not in the map. */
   readonly frames?: readonly UnindexedFrame[];
   readonly tabSwitch?: string | null;
@@ -98,11 +147,18 @@ export function buildPagePayload(options: PagePayloadOptions): string {
   if (options.settled !== undefined) {
     parts.push(`Settled: ${options.settled ? "yes" : "no"}${options.durationMs !== undefined ? ` (${options.durationMs}ms)` : ""}`);
   }
+  if (options.scroll) parts.push(`Scroll: y=${formatScrollMetrics(options.scroll)}`);
   parts.push(""); // blank line
 
   parts.push("## Interactive elements");
   parts.push(formatElementMap(options.elements));
   parts.push("");
+  const containers = options.scroll?.containers?.slice(0, MAX_SCROLL_CONTAINERS) ?? [];
+  if (containers.length > 0) {
+    parts.push("## Scrollable containers");
+    for (const container of containers) parts.push(formatScrollContainer(container));
+    parts.push("");
+  }
   if (options.frames && options.frames.length > 0) {
     parts.push("## Frames not indexed");
     for (const f of options.frames) {

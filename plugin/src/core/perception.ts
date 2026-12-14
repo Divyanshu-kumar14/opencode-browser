@@ -21,12 +21,14 @@ import type { Telemetry } from "./telemetry.ts";
 import { viewportSizeOf } from "./viewport.ts";
 import { cleanFrame, indexPage } from "./page-agent.ts";
 import { ensurePrivateDir } from "./files.ts";
-import type { ElementLine, UnindexedFrame } from "../utils/formatter.ts";
+import type { ElementLine, ScrollState, UnindexedFrame } from "../utils/formatter.ts";
 
 export interface Perception {
   readonly elements: readonly ElementLine[];
   /** Cross-origin frames on screen, listed by origin only. */
   readonly frames: readonly UnindexedFrame[];
+  /** Top-level viewport position and nested scroll containers. */
+  readonly scroll?: ScrollState;
   readonly screenshotPath: string | null;
   readonly width: number | null;
   readonly height: number | null;
@@ -184,10 +186,17 @@ async function captureOnce(
   opts: PerceiveOptions,
   timeoutMs: number,
 ): Promise<Omit<Perception, "telemetryEvents" | "notice">> {
-  const { elements, frames } = await indexPage(page);
+  const { elements, frames, scroll } = await indexPage(page);
   if (opts.screenshot === false) {
     const size = await viewportSizeOf(page);
-    return { elements, frames, screenshotPath: null, width: size?.width ?? null, height: size?.height ?? null };
+    return {
+      elements,
+      frames,
+      ...(scroll === undefined ? {} : { scroll }),
+      screenshotPath: null,
+      width: size?.width ?? null,
+      height: size?.height ?? null,
+    };
   }
   // annotate:false means a clean screenshot, not no screenshot.
   const { buffer, size } = await cleanFrame(page, { annotate: opts.annotate !== false }, async () => ({
@@ -198,7 +207,14 @@ async function captureOnce(
     size: await viewportSizeOf(page),
   }));
   const screenshotPath = await savePng(buffer, opts.screenshotDir, opts.screenshotMaxBytes);
-  return { elements, frames, screenshotPath, width: size?.width ?? null, height: size?.height ?? null };
+  return {
+    elements,
+    frames,
+    ...(scroll === undefined ? {} : { scroll }),
+    screenshotPath,
+    width: size?.width ?? null,
+    height: size?.height ?? null,
+  };
 }
 
 /** Delta drain: only telemetry generated since the last tool call. */

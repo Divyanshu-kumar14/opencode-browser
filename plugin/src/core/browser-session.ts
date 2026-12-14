@@ -210,6 +210,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
         title: pending === null ? ((await orNullAfter(target.title().catch(() => ""), 1500)) ?? "") : "",
         tabId: this.manager.tabs.idOf(target),
         elements: perception.elements.map((el) => (el.href ? { ...el, href: redactUrl(el.href) } : el)),
+        ...(perception.scroll === undefined ? {} : { scroll: perception.scroll }),
         frames: perception.frames,
         screenshotPath: perception.screenshotPath,
         width: perception.width,

@@ -201,6 +201,20 @@ describe("element map", () => {
     expect(rows.map((r) => r.label)).toEqual(["Outer", "Mid", "Deep"]);
   }, 30000);
 
+  test("inspect by element id finds a control inside a nested shadow root", async () => {
+    if (!handle) return;
+    await open("nested-shadow");
+    const deep = (await elementMap()).find((r) => r.label === "Deep");
+    expect(deep).toBeDefined();
+    const body = text(await handle!.session.turn({ kind: "inspect", elementId: deep!.id }));
+    expect(body).not.toContain("Element not found");
+    expect(body).toContain("tag: <button");
+    expect(body).toContain('text: "Deep"');
+    expect(body).toContain("bbox: x=8, y=8");
+    expect(body).toContain("computed styles:");
+    expect(body).toContain("display: inline-block");
+  }, 30000);
+
   test("an id with quotes and backslashes does not break labels, including shadow labels", async () => {
     if (!handle) return;
     await open("odd-id");

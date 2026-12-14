@@ -66,26 +66,43 @@ export async function inspectElement(page: Page, input: InspectInput): Promise<I
       } catch (error) {
         return { invalidSelector: error instanceof Error ? error.message : String(error) };
       }
-      // An element id can live in a same-origin frame (the annotator indexes
-      // them); search those documents too, up to three levels deep.
+      // An element id can live in a same-origin frame or an open shadow root
+      // (the annotator indexes both); search every root it can reach, up to
+      // three levels deep.
       if (!el && args.mode === "id") {
         const selector = `[${args.attribute}="${args.target}"]`;
-        const queue: { d: any; depth: number }[] = [{ d: doc, depth: 0 }];
-        while (!el && queue.length > 0) {
-          const { d, depth } = queue.shift()!;
-          if (depth >= 3) continue;
-          for (const fe of Array.from(d.querySelectorAll("iframe, frame")) as any[]) {
+        const roots: any[] = [];
+        const collect = (root: any, depth: number): void => {
+          if (!root || depth > 3) return;
+          roots.push(root);
+          let nodes: any[] = [];
+          try {
+            nodes = Array.from(root.querySelectorAll("*"));
+          } catch {
+            nodes = [];
+          }
+          for (const node of nodes) {
+            if (node.shadowRoot) collect(node.shadowRoot, depth + 1);
+          }
+          for (const node of nodes) {
+            if (node.tagName !== "IFRAME" && node.tagName !== "FRAME") continue;
             let inner: any = null;
             try {
-              inner = fe.contentDocument;
+              inner = node.contentDocument;
             } catch {
               inner = null;
             }
-            if (!inner) continue;
-            el = inner.querySelector(selector);
-            if (el) break;
-            queue.push({ d: inner, depth: depth + 1 });
+            if (inner) collect(inner, depth + 1);
           }
+        };
+        collect(doc, 0);
+        for (const root of roots) {
+          try {
+            el = root.querySelector(selector);
+          } catch {
+            el = null;
+          }
+          if (el) break;
         }
       }
       if (!el) return null;

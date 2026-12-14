@@ -62,10 +62,11 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     if (value !== undefined && value !== "") return value.trim();
     const title = el.getAttribute("title");
     if (title) return title.trim();
-    const href = el.getAttribute("href");
-    if (href) return href;
     const text = (el.textContent || "").trim();
-    return text;
+    if (text) return text;
+    const href = el.getAttribute("href");
+    if (href) return href.split(/[?#]/)[0] || href;
+    return "";
   }
 
   function truncate(s){

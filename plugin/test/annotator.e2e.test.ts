@@ -71,7 +71,11 @@ const ODD_ID_HTML = `<!doctype html><title>Odd ids</title>
 <script>
 document.getElementById("shadow-label-host").attachShadow({ mode: "open" }).innerHTML =
   '<label for="inside">Shadow label</label><input id="inside">';
-</script>`;// 5 000 rows below the fold (20 000 interactive candidates) plus 144 visible
+</script>`;
+
+const LINK_TEXT_HTML = `<!doctype html><title>Link text</title>
+<a href="/pricing?token=secret">Pricing</a>
+<a href="/pricing?token=secret" style="display:inline-block;width:120px;height:30px"></a>`;// 5 000 rows below the fold (20 000 interactive candidates) plus 144 visible
 // buttons: the map must still be the visible 100, and indexing must not
 // resolve style for anything off screen.
 const FEED_HTML = `<!doctype html><title>Feed</title>
@@ -96,6 +100,7 @@ const FIXTURES = new Map<string, string>([
   ["/shadow-host", SHADOW_HOST_HTML],
   ["/nested-shadow", NESTED_SHADOW_HTML],
   ["/odd-id", ODD_ID_HTML],
+  ["/link-text", LINK_TEXT_HTML],
   ["/feed", FEED_HTML],
   ["/links", LINKS_HTML],
 ]);
@@ -200,6 +205,12 @@ describe("element map", () => {
     if (!handle) return;
     await open("odd-id");
     expect((await elementMap()).map((r) => r.label)).toEqual(["Quote label", "Shadow label"]);
+  }, 30000);
+
+  test("link labels prefer visible text; only an empty link falls back to its href", async () => {
+    if (!handle) return;
+    await open("link-text");
+    expect((await elementMap()).map((r) => r.label).sort()).toEqual(["/pricing", "Pricing"]);
   }, 30000);
 
   test("off-screen candidates never resolve style, and the visible cap is ordered", async () => {

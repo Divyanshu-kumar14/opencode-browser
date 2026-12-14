@@ -19,6 +19,7 @@ const PAGE = `<!doctype html><title>Closed</title>
 <script>
 (function () {
   var out = document.getElementById("out");
+  document.getElementById("mainbtn").addEventListener("click", function () { out.textContent = "main-clicked"; });
   var r1 = document.getElementById("host1").attachShadow({ mode: "closed" });
   r1.innerHTML =
     '<button id="cb" style="width:170px;height:46px">ClosedBtn</button>' +
@@ -104,6 +105,17 @@ describe("closed shadow roots", () => {
 
     // Below the fold inside a closed root: out of the map.
     expect(line(out, "FarClosedBtn")).toBeUndefined();
+  }, 60000);
+
+  test("main-frame ids still click and inspect after the closed-shadow pass", async () => {
+    if (!ready()) return;
+    const out = await observeClosed();
+    const mainId = idOf(line(out, "MainBtn"));
+    const insp = text(await env!.session.turn({ kind: "inspect", elementId: mainId }));
+    expect(insp).toContain("tag: <button");
+    expect(insp).toContain('"MainBtn"');
+    await env!.session.turn({ kind: "act", actions: [{ type: "click", elementId: mainId }] });
+    expect(await page().evaluate(() => document.getElementById("out")?.textContent)).toBe("main-clicked");
   }, 60000);
 
   test("click by id activates a closed-shadow button", async () => {

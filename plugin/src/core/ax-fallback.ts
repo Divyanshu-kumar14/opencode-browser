@@ -769,7 +769,11 @@ export async function indexClosedShadowControls(
       readonly height: number;
     }
     const pending: PendingClosed[] = [];
-    const seenObjects: string[] = [];
+    // Object ids proven to live in a closed root (probe-confirmed). Only
+    // these may ever be unmarked below: unmarking every resolved candidate
+    // would strip the annotator's markers from main-DOM and open-shadow
+    // elements that this pass merely inspected.
+    const closedObjects: string[] = [];
     for (const node of ((ax as { nodes?: AxNodeLike[] }).nodes ?? []).slice(0, AX_MAX_NODES)) {
       if (Date.now() > end) break;
       if (!isAxControl(node) || node.backendDOMNodeId === undefined) continue;
@@ -779,7 +783,6 @@ export async function indexClosedShadowControls(
       );
       const objectId = resolved?.object?.objectId;
       if (!objectId) continue;
-      seenObjects.push(objectId);
       const probe = await bounded(
         session
           .send("Runtime.callFunctionOn", {
@@ -792,6 +795,7 @@ export async function indexClosedShadowControls(
       );
       const dom = probe?.result?.value as DomProbe | null | undefined;
       if (!dom || typeof dom.tag !== "string" || dom.closed !== true) continue;
+      closedObjects.push(objectId);
       const rect = dom.rect;
       if (
         !rect ||
@@ -875,9 +879,9 @@ export async function indexClosedShadowControls(
       });
       id += 1;
     }
-    // Unmark candidates that did not make this map, so a stale marker can
-    // never alias a reused id. Best-effort, bounded by the same deadline.
-    for (const objectId of seenObjects) {
+    // Unmark closed-root candidates that did not make this map, so a stale
+    // marker can never alias a reused id. Best-effort, same deadline.
+    for (const objectId of closedObjects) {
       if (markedObjects.has(objectId) || Date.now() > end) continue;
       await bounded(
         session

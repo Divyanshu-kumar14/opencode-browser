@@ -71,6 +71,7 @@ describe("tool registration", () => {
       "tabs",
       "network",
       "route",
+      "state",
       "upload",
       "handoff",
       "dialog",

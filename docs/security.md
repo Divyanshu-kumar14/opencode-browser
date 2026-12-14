@@ -23,6 +23,7 @@ that OpenCode loads. The earlier Rust daemon design is kept at the git tag
 | Page → disk (downloads) | `core/files.ts` | saved to an owner-only folder (0700) as 0600 files under a single safe name |
 | Agent → sites | `core/site-rules.ts`, `core/site-guard.ts` | optional allow / deny host lists on every page load in agent tabs, including clicks, redirects and popups |
 | Agent → network (mocks) | `core/routes.ts`, `core/browser-session.ts` | `browse_route` rules live only on the calling session's owned tab (owner checked per turn), are capped (20/tab, 64 KB bodies, 10 s delays) and in memory only, and run after a SiteGuard check: a blocked navigation is handed to SiteGuard untouched, never fulfilled, aborted or delayed by a rule |
+| Agent → auth snapshots | `core/storage-state.ts` | `browse_state` files hold live cookies/localStorage: strictly validated names (no traversal), `0700` dir / `0600` files under the profile dir, contents structurally validated and size-capped before restore, values never printed (counts and names only); save/load refused while attached to the user's browser |
 | Session → session | `core/tab-tracker.ts`, `core/telemetry.ts` | each session sees and acts on only its own tabs and their errors; the user's tabs are never claimed, their dialogs are left for the user to answer, and their downloads are never copied |
 | Page → agent session | `injected/agent-hud.ts`, `core/presence.ts` | the HUD's Stop calls a host binding that only a trusted click reaches; the HUD removes the binding global before page scripts run |
 
@@ -141,6 +142,24 @@ with `OPENCODE_BROWSER_AX_FALLBACK=1`:
   the tab closes or the browser resets.
 - `list` never prints fulfill bodies, and patterns are flattened and capped
   before printing.
+
+### Storage states (`browse_state`)
+
+- Snapshots live in `<profileDir>/state/<name>.json`: live credentials, so
+  the directory is `0700` (a symlink there is refused) and each file is
+  `0600`, written via a `wx` temp file renamed over the target.
+- Names must match `[A-Za-z0-9][A-Za-z0-9_-]{0,63}` in both the tool schema
+  and the manager; the resolved path is checked to stay inside the state
+  directory. There is no way to address a file outside it.
+- Loading validates the file's shape (and a 10 MB cap, symlink and
+  regular-file checks from `lstat`) before `setStorageState()` is called; a
+  corrupt file leaves the context untouched.
+- One browser context is shared by every session, so a loaded state replaces
+  cookies/localStorage for all agent tabs, and every session can list the
+  names. That is the documented trade-off for account switching; values
+  themselves are never shown to any session.
+- While attached to the user's browser (`OPENCODE_BROWSER_CDP_URL`), save
+  and load are refused rather than rewriting a context that is not ours.
 
 ### Element-map diff baseline
 

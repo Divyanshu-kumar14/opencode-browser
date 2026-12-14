@@ -54,7 +54,7 @@ export interface BrowserSession {
 /** What the turn loop needs from the process browser; the manager satisfies it. */
 export type SessionHost = Pick<
   BrowserSessionManager,
-  "ensureActivePage" | "openTabFor" | "runExclusive" | "getConfig" | "getTelemetry" | "getViewport" | "tabs" | "presence" | "dialogs" | "downloads" | "sites" | "sitesReady" | "network" | "navigation" | "routes" | "takeIdleNotice"
+  "ensureActivePage" | "openTabFor" | "runExclusive" | "getConfig" | "getTelemetry" | "getViewport" | "tabs" | "presence" | "dialogs" | "downloads" | "sites" | "sitesReady" | "network" | "navigation" | "routes" | "states" | "takeIdleNotice"
 >;
 
 /** What one request kind's intent hands back to the shared turn sequence. */
@@ -270,6 +270,8 @@ export class PlaywrightBrowserSession implements BrowserSession {
         return Promise.resolve(this.networkIntent(page, request));
       case "route":
         return this.routeIntent(page, request, sessionId);
+      case "state":
+        return this.stateIntent(page, request);
       case "navigate":
         return this.navigateIntent(page, request).then((intent) => this.withChallenge(page, intent, sessionId));
       case "act":
@@ -496,6 +498,59 @@ export class PlaywrightBrowserSession implements BrowserSession {
             ? `Removed route ${request.id} from this tab.`
             : `No route ${request.id} on this tab.`,
       metadata: { routes: routes.list(page).length },
+    };
+  }
+
+  /**
+   * browse_state: save/load/list/delete named auth snapshots. Notices carry
+   * counts and metadata only — cookie/token values never reach the agent.
+   */
+  private async stateIntent(
+    page: Page,
+    request: Extract<TurnRequest, { kind: "state" }>,
+  ): Promise<Intent> {
+    void page;
+    const states = this.manager.states;
+    if (request.action === "list") {
+      const entries = states.list();
+      return {
+        annotate: false,
+        notice:
+          entries.length === 0
+            ? "No saved storage states."
+            : "## Saved storage states\n" +
+              entries
+                .map((e) => `- ${e.name} (saved ${new Date(e.savedAtMs).toISOString().slice(0, 19).replace("T", " ")} UTC, ${formatBytes(e.sizeBytes)})`)
+                .join("\n"),
+        metadata: { states: entries.map((e) => e.name) },
+      };
+    }
+    if (request.name === undefined) {
+      throw new InvalidInputError("browse_state: `name` is required unless action is \"list\"");
+    }
+    if (request.action === "save") {
+      const summary = await states.save(request.name);
+      return {
+        annotate: false,
+        notice: `Saved storage state "${summary.name}" (${summary.cookies} cookie${summary.cookies === 1 ? "" : "s"}, ${summary.origins} origin${summary.origins === 1 ? "" : "s"}).`,
+        metadata: { stateName: summary.name, cookies: summary.cookies, origins: summary.origins },
+      };
+    }
+    if (request.action === "load") {
+      const summary = await states.load(request.name);
+      return {
+        annotate: false,
+        notice: `Loaded storage state "${summary.name}" (${summary.cookies} cookie${summary.cookies === 1 ? "" : "s"}, ${summary.origins} origin${summary.origins === 1 ? "" : "s"}); it replaced the cookies and localStorage of every agent tab.`,
+        metadata: { stateName: summary.name, cookies: summary.cookies, origins: summary.origins },
+      };
+    }
+    const removed = states.delete(request.name);
+    return {
+      annotate: false,
+      notice: removed
+        ? `Deleted saved storage state "${request.name}".`
+        : `No saved storage state named "${request.name}".`,
+      metadata: { stateName: request.name, deleted: removed },
     };
   }
 
@@ -917,6 +972,13 @@ function orNullAfter<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return Promise.race([promise, deadline]).finally(() => {
     if (timer !== undefined) clearTimeout(timer);
   });
+}
+
+/** Human-readable byte count for state listings (metadata only, never contents). */
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const kb = n / 1024;
+  return kb < 1024 ? `${kb.toFixed(1)} KB` : `${(kb / 1024).toFixed(1)} MB`;
 }
 
 /** What the agent is told when a navigation has had no answer from the server. */

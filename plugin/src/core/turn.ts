@@ -69,6 +69,11 @@ type TurnVariants =
     readonly delayMs?: number;
   }
   | {
+    readonly kind: "state";
+    readonly action: "save" | "load" | "list" | "delete";
+    readonly name?: string;
+  }
+  | {
     readonly kind: "upload";
     readonly elementId?: number;
     readonly selector?: string;

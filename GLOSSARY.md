@@ -31,3 +31,7 @@ _Avoid_: CDP indexing, cross-origin crawl
 **Route**:
 A per-tab mock rule (`browse_route`): requests whose URL matches a pattern are fulfilled with a canned response, aborted, or delayed, so a page's error, slow and offline states can be tested. Rules never override the site rules.
 _Avoid_: interceptor, stub, proxy
+
+**Storage state**:
+A named snapshot of the profile's cookies and localStorage (`browse_state`), saved to an owner-only file so a signed-in session can be restored or swapped for another account's snapshot. Loading replaces the current cookies/localStorage of every agent tab.
+_Avoid_: session dump, cookie jar, backup

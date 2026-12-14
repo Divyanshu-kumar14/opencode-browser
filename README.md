@@ -134,6 +134,7 @@ All tools live in the `browse` namespace (`browser` is reserved for OpenCode's b
 | `browse_upload` | put files into a file input or the picker a button opens | element map, screenshot |
 | `browse_network` | list recent requests and console lines | request and console lists |
 | `browse_route` | mock, fail or delay this tab's requests by URL pattern (`add` / `list` / `clear`) | the tab's route rules, element map, screenshot |
+| `browse_state` | save, load, list or delete named auth snapshots (cookies + localStorage) | name and counts only, element map, screenshot |
 | `browse_handoff` | hand the tab to the user for sign-in, MFA, a CAPTCHA or a payment | a note to wait for the user |
 | `browse_eval` | run JavaScript in the page (asks for permission) | the value, screenshot |
 
@@ -145,6 +146,10 @@ Notes:
   `abort` with an error code, or `delay` before the real request continues). The newest matching
   rule wins. Rules never override the site rules, never touch another session's or your tabs, and
   disappear when the tab closes. They exist for QA of error, slow and offline states.
+- **Auth states:** `browse_state save` stores the profile's cookies and localStorage under a name
+  in an owner-only folder (`0700`/`0600`); `load` restores it (replacing the current cookies and
+  localStorage for every agent tab), `list` shows names/sizes only, `delete` removes one. Values
+  are never printed. Save/load are unavailable while attached to your own browser.
 - **Downloads** are saved and reported in the turn that started them, or the next turn if the
   browser starts the download late.
 - **Iframes:** same-origin frames and visible cross-origin frames appear in the element map marked

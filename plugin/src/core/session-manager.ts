@@ -124,6 +124,8 @@ export class BrowserSessionManager {
   private launching: Promise<void> | null = null;
   /** When each session last started or finished a turn. */
   private readonly lastUsed = new Map<string, number>();
+  /** One idle sweep at a time: a sweep awaits tab closes and page loads. */
+  private sweeping = false;
   /** One-shot note for a session whose tabs were closed while it was idle. */
   private readonly idleNotices = new Map<string, string>();
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -209,34 +211,42 @@ export class BrowserSessionManager {
   async closeIdleTabs(now = Date.now()): Promise<void> {
     const limit = this.config.tabIdleMs;
     const ctx = this.context;
-    if (limit <= 0 || ctx === null) return;
-    for (const [sessionId, usedAt] of [...this.lastUsed]) {
-      if (now - usedAt < limit || this.turnQueues.has(sessionId)) continue;
-      const owned = this.tabs.list(sessionId).map((tab) => tab.page);
-      const closable = owned.filter((page) => !this.presence.isHandedOff(page));
-      if (owned.length === 0) {
-        this.lastUsed.delete(sessionId);
-        continue;
+    if (limit <= 0 || ctx === null || this.sweeping) return;
+    this.sweeping = true;
+    try {
+      for (const sessionId of [...this.lastUsed.keys()]) {
+        // A turn may have started or finished while an earlier tab closed:
+        // re-read the session's state right before deciding to close its tabs.
+        const currentUsedAt = this.lastUsed.get(sessionId);
+        if (currentUsedAt === undefined || now - currentUsedAt < limit || this.turnQueues.has(sessionId)) continue;
+        const owned = this.tabs.list(sessionId).map((tab) => tab.page);
+        const closable = owned.filter((page) => !this.presence.isHandedOff(page));
+        if (owned.length === 0) {
+          this.lastUsed.delete(sessionId);
+          continue;
+        }
+        if (closable.length === 0) continue;
+        // Keep one tab when these are all the browser has: closing it could close the window.
+        const others = ctx.pages().filter((page) => !page.isClosed() && !closable.includes(page));
+        const keep = !this.attached && others.length === 0 ? closable.pop()! : null;
+        await Promise.all(closable.map((page) => page.close().catch(() => undefined)));
+        if (keep !== null) {
+          this.tabs.release(keep);
+          await keep.goto("about:blank", { timeout: 3000 }).catch(() => undefined);
+        }
+        const count = closable.length + (keep === null ? 0 : 1);
+        const minutes = Math.max(1, Math.round(limit / 60000));
+        this.idleNotices.set(
+          sessionId,
+          `This session's ${count === 1 ? "tab was" : `${count} tabs were`} closed after ${minutes} min without browser use, ` +
+            "to free memory. Earlier tab and element ids no longer exist; this is a new tab.",
+        );
+        if (closable.length === owned.length - (keep === null ? 0 : 1) && this.tabs.list(sessionId).length === 0) {
+          this.lastUsed.delete(sessionId);
+        }
       }
-      if (closable.length === 0) continue;
-      // Keep one tab when these are all the browser has: closing it could close the window.
-      const others = ctx.pages().filter((page) => !page.isClosed() && !closable.includes(page));
-      const keep = !this.attached && others.length === 0 ? closable.pop()! : null;
-      await Promise.all(closable.map((page) => page.close().catch(() => undefined)));
-      if (keep !== null) {
-        this.tabs.release(keep);
-        await keep.goto("about:blank", { timeout: 3000 }).catch(() => undefined);
-      }
-      const count = closable.length + (keep === null ? 0 : 1);
-      const minutes = Math.max(1, Math.round(limit / 60000));
-      this.idleNotices.set(
-        sessionId,
-        `This session's ${count === 1 ? "tab was" : `${count} tabs were`} closed after ${minutes} min without browser use, ` +
-          "to free memory. Earlier tab and element ids no longer exist; this is a new tab.",
-      );
-      if (closable.length === owned.length - (keep === null ? 0 : 1) && this.tabs.list(sessionId).length === 0) {
-        this.lastUsed.delete(sessionId);
-      }
+    } finally {
+      this.sweeping = false;
     }
   }
 

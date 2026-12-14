@@ -47,6 +47,9 @@ so ids always match the page the agent is looking at.
 **Perception**
 - Numbered element map in reading order, with occlusion and visibility filtering, open shadow DOM
   and same-origin iframes included.
+- Viewport position and scrollable containers in every map (`Scroll: y=…`, nested panel lines).
+- Element-map diffs (`OPENCODE_BROWSER_ELEMENT_DIFF=1`): a repeated look at a barely changed page
+  prints only the lines that changed; unchanged ids stay valid.
 - Page text as markdown (`browse_read`) for articles, results and docs, in windows for long pages.
 - Annotated screenshots, optional per call (`screenshot: false`) or globally.
 - Console and network errors since the last call, plus queryable request and console history.
@@ -234,6 +237,7 @@ Everything is optional; set environment variables before starting OpenCode.
 | `OPENCODE_BROWSER_SCREENSHOT_DIR` | `$TMPDIR/opencode/browser-screenshots` | Where screenshots are written (owner-only). Screenshots older than a day, or beyond the folder cap, are deleted. |
 | `OPENCODE_BROWSER_SCREENSHOT_MAX_MB` | `128` | Cap on the screenshot folder in MB; the oldest files are deleted first. `0` disables the cap. |
 | `OPENCODE_BROWSER_MAX_ELEMENTS` | `100` | Most elements in one element map. |
+| `OPENCODE_BROWSER_ELEMENT_DIFF` | `0` | Print only changed element-map lines when the same tab and URL changed in at most half its elements. Unshown ids are unchanged and stay valid. |
 | `OPENCODE_BROWSER_MAX_TELEMETRY` | `200` | Most errors kept between calls. |
 
 **Files**

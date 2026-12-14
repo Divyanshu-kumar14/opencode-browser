@@ -36,6 +36,12 @@ export interface ResolvedConfig {
    */
   readonly screenshots: boolean;
   /**
+   * Print only what changed in the element map instead of the whole map when
+   * the previous look at the same tab and URL is still mostly valid
+   * (OPENCODE_BROWSER_ELEMENT_DIFF, default false).
+   */
+  readonly elementDiff: boolean;
+  /**
    * Folder uploads may read from, besides the download folder
    * (OPENCODE_BROWSER_UPLOAD_DIR, default the folder OpenCode runs in).
    */
@@ -162,6 +168,7 @@ export function loadConfig(): ResolvedConfig {
     indicators: envBool("OPENCODE_BROWSER_INDICATORS", true),
     hudTimeoutMs: envNum("OPENCODE_BROWSER_HUD_TIMEOUT_MS", 30000),
     screenshots: envBool("OPENCODE_BROWSER_SCREENSHOTS", true),
+    elementDiff: envBool("OPENCODE_BROWSER_ELEMENT_DIFF", false),
     uploadDir: path.resolve(process.env["OPENCODE_BROWSER_UPLOAD_DIR"] ?? process.cwd()),
     downloadDir: path.resolve(
       process.env["OPENCODE_BROWSER_DOWNLOAD_DIR"] ?? path.join(os.tmpdir(), "opencode", "browser-downloads"),

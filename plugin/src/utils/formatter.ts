@@ -47,6 +47,23 @@ export interface ElementLine {
   readonly scroll?: ScrollMetrics;
 }
 
+export type ElementDiffMode = "unchanged" | "changes" | "full";
+
+/**
+ * How the element-map section relates to the map the agent was last shown.
+ * `full` means the map is printed whole; `added`/`removed` are only rendered
+ * for `changes`.
+ */
+export interface ElementMapDiff {
+  readonly mode: ElementDiffMode;
+  /** New or changed elements, in current map order. */
+  readonly added: readonly ElementLine[];
+  /** Elements that were different at that id in the previous map. */
+  readonly removed: readonly ElementLine[];
+  /** Ids whose element is identical in both maps. */
+  readonly unchanged: number;
+}
+
 /** A visible cross-origin frame: listed by origin, contents not readable. */
 export interface UnindexedFrame {
   readonly origin: string;
@@ -88,7 +105,8 @@ export function formatScrollMetrics(metrics: ScrollMetrics): string {
   return `${y}/${maxY} (${percent}%)`;
 }
 
-function formatElementLine(el: ElementLine): string {
+/** One `[id] <tag…>` map line. Exported for the diff renderer. */
+export function formatElementLine(el: ElementLine): string {
   const label = el.label ? ` "${escapeQuote(el.label)}"` : "";
   const value = el.value ? ` value="${escapeHtml(el.value)}"` : "";
   const href = el.tag === "a" && el.href ? ` href="${escapeHtml(el.href)}"` : "";
@@ -124,6 +142,8 @@ export interface PagePayloadOptions {
   readonly url: string;
   readonly title?: string;
   readonly elements: readonly ElementLine[];
+  /** How this map relates to the last one the agent saw (diff mode only). */
+  readonly elementDiff?: ElementMapDiff;
   /** Top-level viewport position and nested scroll containers. */
   readonly scroll?: ScrollState;
   /** Cross-origin frames on screen, whose contents are not in the map. */
@@ -135,6 +155,25 @@ export interface PagePayloadOptions {
   readonly telemetryEvents: readonly { readonly type: string; readonly text: string }[];
   readonly settled?: boolean;
   readonly durationMs?: number;
+}
+
+/** The `## Interactive elements` body: full map, unchanged line, or change lines. */
+function formatElementSection(options: PagePayloadOptions): string[] {
+  const diff = options.elementDiff;
+  const elements = options.elements;
+  if (!diff || diff.mode === "full" || (diff.mode === "unchanged" && elements.length === 0)) {
+    return [formatElementMap(elements)];
+  }
+  if (diff.mode === "unchanged") {
+    const noun = diff.unchanged === 1 ? "element" : "elements";
+    return [`(unchanged since the last snapshot: ${diff.unchanged} ${noun}; ids are still valid)`];
+  }
+  const lines = [
+    `(changes since the last snapshot: ${diff.added.length} added, ${diff.removed.length} removed; ids not shown are unchanged)`,
+  ];
+  for (const el of diff.added) lines.push(`+ ${formatElementLine(el)}`);
+  for (const el of diff.removed) lines.push(`- ${formatElementLine(el)}`);
+  return lines;
 }
 
 export function buildPagePayload(options: PagePayloadOptions): string {
@@ -151,7 +190,7 @@ export function buildPagePayload(options: PagePayloadOptions): string {
   parts.push(""); // blank line
 
   parts.push("## Interactive elements");
-  parts.push(formatElementMap(options.elements));
+  parts.push(...formatElementSection(options));
   parts.push("");
   const containers = options.scroll?.containers?.slice(0, MAX_SCROLL_CONTAINERS) ?? [];
   if (containers.length > 0) {

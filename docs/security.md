@@ -93,6 +93,19 @@ cookies visible to JS, call same-origin APIs, and post data anywhere.
   inside the message text is not redacted.
 - Request and response bodies and headers are never captured.
 
+### Element-map diff baseline
+
+- With `OPENCODE_BROWSER_ELEMENT_DIFF=1`, the plugin keeps the last element map
+  it showed each session (at most 64 sessions, least recently used dropped) so
+  the next look at the same tab and URL can print only the changed lines.
+- The baseline holds the same redacted element lines already in the transcript:
+  URLs without query strings, sensitive values as `[redacted]`. It lives in
+  process memory only and is never written to disk or sent anywhere.
+- The comparison key contains a SHA-256 fingerprint of the raw URL, not the URL.
+- A diff never leaves a stale id: an id is omitted only when the same element
+  (same tag, role, label, value, href, disabled/frame state, and scroll
+  position) sits at that id in the new map.
+
 ### Screenshots
 
 - Annotated PNGs are written to `OPENCODE_BROWSER_SCREENSHOT_DIR`, default

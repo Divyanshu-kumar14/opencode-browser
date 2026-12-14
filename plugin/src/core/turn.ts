@@ -8,7 +8,7 @@
  * tab-switch notice) lives behind this seam.
  */
 
-import type { ElementLine, ScrollState, UnindexedFrame } from "../utils/formatter.ts";
+import type { ElementLine, ElementMapDiff, ScrollState, UnindexedFrame } from "../utils/formatter.ts";
 import { buildPagePayload, formatTelemetryDelta } from "../utils/formatter.ts";
 import type { Action } from "./action-engine.ts";
 import type { WaitConditions } from "./wait.ts";
@@ -118,6 +118,8 @@ export interface TurnSnapshot {
   readonly title: string;
   readonly tabId: string | null;
   readonly elements: readonly ElementLine[];
+  /** How this map relates to the last one the agent saw (diff mode only). */
+  readonly elementDiff?: ElementMapDiff;
   /** Top-level viewport position and nested scroll containers. */
   readonly scroll?: ScrollState;
   /** Cross-origin frames on screen (default none). */
@@ -202,6 +204,7 @@ export function formatTurn(outcome: TurnOutcome): ToolResult {
       url: snapshot.url,
       title: snapshot.title,
       elements: snapshot.elements,
+      ...(snapshot.elementDiff === undefined ? {} : { elementDiff: snapshot.elementDiff }),
       ...(snapshot.scroll === undefined ? {} : { scroll: snapshot.scroll }),
       frames: snapshot.frames ?? [],
       tabSwitch: snapshot.tabSwitch,

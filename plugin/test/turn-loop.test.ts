@@ -17,6 +17,7 @@ import { Presence, THINKING } from "../src/core/presence.ts";
 import { TabTracker } from "../src/core/tab-tracker.ts";
 import { Telemetry } from "../src/core/telemetry.ts";
 import { Viewport } from "../src/core/viewport.ts";
+import type { ElementLine } from "../src/utils/formatter.ts";
 
 interface Tab {
   readonly name: string;
@@ -62,7 +63,13 @@ function tab(name: string, onExpression: (expr: string) => unknown = () => 1): T
   return t;
 }
 
-function host(main: Tab, presence = new Presence({ timeoutMs: 30000 }), screenshots = true, dialogs = new Dialogs()) {
+function host(
+  main: Tab,
+  presence = new Presence({ timeoutMs: 30000 }),
+  screenshots = true,
+  dialogs = new Dialogs(),
+  elementDiff = false,
+) {
   const tabs = new TabTracker<Tab>();
   let onPage: (p: Tab) => void = () => undefined;
   tabs.watch({ on: (_e, fn) => void (onPage = fn), pages: () => [main] });
@@ -70,7 +77,7 @@ function host(main: Tab, presence = new Presence({ timeoutMs: 30000 }), screensh
   const fake = {
     ensureActivePage: async () => tabs.active() ?? main,
     runExclusive: <T>(fn: () => Promise<T>) => fn(),
-    getConfig: () => ({ ...loadConfig(), evalTimeoutMs: 1000, screenshots }),
+    getConfig: () => ({ ...loadConfig(), evalTimeoutMs: 1000, screenshots, elementDiff }),
     getTelemetry: () => new Telemetry(),
     getViewport: () => new Viewport("emulated"),
     presence,
@@ -94,6 +101,25 @@ function perceptionStandIn(seen: string[], notice: string | null = null) {
     return { elements: [], frames: [], screenshotPath: null, width: 800, height: 600, telemetryEvents: [], notice };
   };
 }
+
+/** Perception that returns the given maps in order, repeating the last one. */
+function perceptionSequence(maps: readonly (readonly ElementLine[])[]) {
+  let call = 0;
+  return async (_page: Page, _opts: PerceiveOptions): Promise<Perception> => {
+    const elements = maps[Math.min(call, maps.length - 1)] ?? [];
+    call += 1;
+    return { elements, frames: [], screenshotPath: null, width: 800, height: 600, telemetryEvents: [], notice: null };
+  };
+}
+
+const button = (id: number, label: string): ElementLine => ({
+  id,
+  tag: "button",
+  role: "button",
+  label,
+  value: "",
+  selectorFallback: `#b${id}`,
+});
 
 const textOf = (r: { content: { type: string; text?: string }[] }) =>
   r.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
@@ -223,5 +249,49 @@ describe("turn loop", () => {
     const reported = [first, second].map(textOf).filter((t) => t.includes('Dialog: confirm "Delete?" was dismissed'));
     expect(reported).toHaveLength(1);
     expect(textOf(await session.turn({ kind: "observe" }))).not.toContain("Dialog:");
+  });
+
+  test("with element diffs off, every observe repeats the full map", async () => {
+    const env = host(tab("main"));
+    const session = new PlaywrightBrowserSession(env.host, perceptionSequence([[button(1, "Save")]]));
+    expect(textOf(await session.turn({ kind: "observe" }))).toContain('[1] <button> "Save"');
+    expect(textOf(await session.turn({ kind: "observe" }))).toContain('[1] <button> "Save"');
+  });
+
+  test("with element diffs on, an unchanged look prints one line", async () => {
+    const env = host(tab("main"), undefined, true, new Dialogs(), true);
+    const session = new PlaywrightBrowserSession(
+      env.host,
+      perceptionSequence([[button(1, "Save")], [button(1, "Save")]]),
+    );
+    await session.turn({ kind: "observe" });
+    const second = textOf(await session.turn({ kind: "observe" }));
+    expect(second).toContain("(unchanged since the last snapshot: 1 element; ids are still valid)");
+    expect(second).not.toContain('[1] <button> "Save"');
+  });
+
+  test("with element diffs on, a changed map prints only the lines that moved", async () => {
+    const four = [button(1, "One"), button(2, "Two"), button(3, "Three"), button(4, "Four")];
+    const changed = [four[0]!, four[1]!, four[2]!, button(4, "Fourth")];
+    const env = host(tab("main"), undefined, true, new Dialogs(), true);
+    const session = new PlaywrightBrowserSession(env.host, perceptionSequence([four, changed]));
+    await session.turn({ kind: "observe" });
+    const second = textOf(await session.turn({ kind: "observe" }));
+    expect(second).toContain("(changes since the last snapshot: 1 added, 1 removed; ids not shown are unchanged)");
+    expect(second).toContain('+ [4] <button> "Fourth"');
+    expect(second).toContain('- [4] <button> "Four"');
+    expect(second).not.toContain('"One"');
+  });
+
+  test("a non-page turn does not replace the element baseline", async () => {
+    const env = host(tab("main"), undefined, true, new Dialogs(), true);
+    const session = new PlaywrightBrowserSession(
+      env.host,
+      perceptionSequence([[button(1, "Save")], [button(1, "Changed")], [button(1, "Save")]]),
+    );
+    await session.turn({ kind: "observe" });
+    await session.turn({ kind: "evaluate", expression: "1" });
+    const third = textOf(await session.turn({ kind: "observe" }));
+    expect(third).toContain("(unchanged since the last snapshot: 1 element; ids are still valid)");
   });
 });

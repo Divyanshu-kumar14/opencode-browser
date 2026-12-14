@@ -20,6 +20,7 @@ import { resolveUploadPaths } from "./files.ts";
 import * as path from "node:path";
 import { hud } from "./page-agent.ts";
 import { perceive } from "./perception.ts";
+import { ElementDiffTracker } from "./element-diff.ts";
 import { DEFAULT_SESSION } from "./tab-tracker.ts";
 import { paginate, readPage } from "./read.ts";
 import { waitFor } from "./wait.ts";
@@ -83,6 +84,8 @@ const LOAD_TIMEOUT_EXTRA_WAIT_MS = 5000;
 export class PlaywrightBrowserSession implements BrowserSession {
   /** Tabs whose bot check was already waited out (by URL), so repeat turns report it at once. */
   private readonly challengeWaited = new WeakMap<Page, string>();
+  /** Last element map each session was shown, for element-map diffs. */
+  private readonly elementDiffs = new ElementDiffTracker();
   /**
    * `perceiveTab` is the perception adapter: core/perception.ts in
    * production, a stand-in in turn-loop tests.
@@ -203,13 +206,24 @@ export class PlaywrightBrowserSession implements BrowserSession {
         [staleNotice, intent.notice, dialogNotes, perception.notice, pending === null ? null : pendingNotice(pending)]
           .filter((n): n is string => !!n)
           .join("\n\n") || null;
+      const rawUrl = target.url();
+      const tabId = this.manager.tabs.idOf(target);
+      const elements = perception.elements.map((el) => (el.href ? { ...el, href: redactUrl(el.href) } : el));
+      // Only a turn that prints the map moves the baseline. inspect/read/eval
+      // never show it, so the next page turn still diffs against what the
+      // agent last saw.
+      const elementDiff =
+        config.elementDiff && intent.outcome === undefined
+          ? this.elementDiffs.compare(sessionId, tabId, fingerprintUrl(rawUrl), elements)
+          : undefined;
       const snapshot: TurnSnapshot = {
         // URLs lose query, fragment and user info: tokens live there.
-        url: redactUrl(target.url()),
+        url: redactUrl(rawUrl),
         // A tab waiting for a server cannot answer, so its title is not asked for.
         title: pending === null ? ((await orNullAfter(target.title().catch(() => ""), 1500)) ?? "") : "",
-        tabId: this.manager.tabs.idOf(target),
-        elements: perception.elements.map((el) => (el.href ? { ...el, href: redactUrl(el.href) } : el)),
+        tabId,
+        elements,
+        ...(elementDiff === undefined ? {} : { elementDiff }),
         ...(perception.scroll === undefined ? {} : { scroll: perception.scroll }),
         frames: perception.frames,
         screenshotPath: perception.screenshotPath,

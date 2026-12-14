@@ -518,6 +518,22 @@ describe("perception", () => {
     expect(result.notice).toContain("Execution context was destroyed");
   });
 
+  test("an expired deadline does not hang on the native viewport fallback", async () => {
+    const page = {
+      evaluate: () => new Promise<never>(() => undefined),
+      isClosed: () => false,
+      viewportSize: () => null,
+    };
+    const outcome = await Promise.race([
+      perceive(page as unknown as Page, { ...perceiveOpts(), deadline: Date.now() + 50, budgetMs: 50 }),
+      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 1500)),
+    ]);
+    expect(outcome).not.toBe("timeout");
+    if (outcome === "timeout") return;
+    expect(outcome).toMatchObject({ width: null, height: null, elements: [] });
+    expect(outcome.notice).toContain("Perception incomplete");
+  });
+
   test("telemetry is drained exactly once, even across failed attempts", async () => {
     const source = new FakePage();
     const telemetry = new Telemetry(200);

@@ -28,6 +28,9 @@ export const VIEWPORT_PRESETS: Record<ViewportPreset, { readonly width: number; 
 /** Headless default size; also what a released emulated viewport returns to. */
 export const HEADLESS_VIEWPORT = { width: 1280, height: 720 } as const;
 
+/** A hung renderer must not stall the size fallback (native mode has no emulated size). */
+const VIEWPORT_FALLBACK_TIMEOUT_MS = 500;
+
 export interface ResolvedViewport {
   readonly width: number;
   readonly height: number;
@@ -60,15 +63,25 @@ export function resolveViewport(input: {
  */
 export async function viewportSizeOf(
   page: Pick<Page, "viewportSize" | "evaluate">,
+  timeoutMs = VIEWPORT_FALLBACK_TIMEOUT_MS,
 ): Promise<ResolvedViewport | null> {
   const emulated = page.viewportSize();
   if (emulated !== null) return emulated;
-  return page
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
+  });
+  const live = page
     .evaluate(() => {
       const w = globalThis as unknown as { innerWidth: number; innerHeight: number };
       return { width: w.innerWidth, height: w.innerHeight };
     })
     .catch(() => null);
+  try {
+    return await Promise.race([live, expired]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 export class Viewport {

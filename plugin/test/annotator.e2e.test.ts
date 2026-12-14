@@ -62,7 +62,16 @@ midRoot.getElementById("mid").attachShadow({ mode: "open" }).innerHTML =
 const GRID = "width:744px;display:flex;flex-wrap:wrap";
 const CELL = "width:60px;height:28px;margin:1px";
 
-// 5 000 rows below the fold (20 000 interactive candidates) plus 144 visible
+// An id holding a quote and a backslash must not be pasted into a selector
+// unescaped; the input inside the shadow root has its label in that root.
+const ODD_ID_HTML = `<!doctype html><title>Odd ids</title>
+<label for="a&quot;b\\c">Quote label</label>
+<input id="a&quot;b\\c">
+<div id="shadow-label-host"></div>
+<script>
+document.getElementById("shadow-label-host").attachShadow({ mode: "open" }).innerHTML =
+  '<label for="inside">Shadow label</label><input id="inside">';
+</script>`;// 5 000 rows below the fold (20 000 interactive candidates) plus 144 visible
 // buttons: the map must still be the visible 100, and indexing must not
 // resolve style for anything off screen.
 const FEED_HTML = `<!doctype html><title>Feed</title>
@@ -86,6 +95,7 @@ const FIXTURES = new Map<string, string>([
   ["/hidden", HIDDEN_HTML],
   ["/shadow-host", SHADOW_HOST_HTML],
   ["/nested-shadow", NESTED_SHADOW_HTML],
+  ["/odd-id", ODD_ID_HTML],
   ["/feed", FEED_HTML],
   ["/links", LINKS_HTML],
 ]);
@@ -184,6 +194,12 @@ describe("element map", () => {
     await open("nested-shadow");
     const rows = await elementMap();
     expect(rows.map((r) => r.label)).toEqual(["Outer", "Mid", "Deep"]);
+  }, 30000);
+
+  test("an id with quotes and backslashes does not break labels, including shadow labels", async () => {
+    if (!handle) return;
+    await open("odd-id");
+    expect((await elementMap()).map((r) => r.label)).toEqual(["Quote label", "Shadow label"]);
   }, 30000);
 
   test("off-screen candidates never resolve style, and the visible cap is ordered", async () => {

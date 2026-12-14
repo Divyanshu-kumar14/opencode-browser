@@ -73,7 +73,23 @@ export function makeDomAnnotatorScript(maxElements = 100): string {
     // associated label for inputs / custom controls
     const idAttr = el.getAttribute("id");
     if (idAttr){
-      const label = (el.ownerDocument || document).querySelector('label[for="' + idAttr.replace(/"/g, '\\"') + '"]');
+      const owner = el.ownerDocument || document;
+      const root = el.getRootNode ? el.getRootNode() : owner;
+      const findLabel = (scope) => {
+        if (!scope || typeof scope.querySelector !== "function") return null;
+        try {
+          return scope.querySelector('label[for="' + CSS.escape(idAttr) + '"]');
+        } catch {
+          // A host without CSS.escape (or one rejecting the selector): compare
+          // the for attribute directly instead of building a selector.
+          if (typeof scope.querySelectorAll !== "function") return null;
+          for (const cand of scope.querySelectorAll("label[for]")){
+            if (cand.getAttribute("for") === idAttr) return cand;
+          }
+          return null;
+        }
+      };
+      const label = findLabel(root) || (root !== owner ? findLabel(owner) : null);
       if (label) return (label.textContent || "").trim();
     }
     // wrapping label

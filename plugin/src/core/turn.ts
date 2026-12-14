@@ -33,7 +33,7 @@ type TurnVariants =
     readonly waitUntil?: WaitUntil;
   }
   | { readonly kind: "act"; readonly actions: readonly Action[] }
-  | { readonly kind: "observe"; readonly annotate?: boolean; readonly fullPage?: boolean }
+  | { readonly kind: "observe"; readonly annotate?: boolean; readonly fullPage?: boolean; readonly crop?: { readonly elementId?: number; readonly selector?: string } }
   | {
     readonly kind: "inspect";
     readonly elementId?: number;

@@ -21,6 +21,7 @@ import type { Telemetry } from "./telemetry.ts";
 import { viewportSizeOf } from "./viewport.ts";
 import { cleanFrame, indexPage } from "./page-agent.ts";
 import { clearCrossOriginMarkers, indexCrossOriginFrames, withoutIndexedFrames } from "./ax-fallback.ts";
+import { somSelector } from "./som.ts";
 import { ensurePrivateDir } from "./files.ts";
 import type { ElementLine, ScrollState, UnindexedFrame } from "../utils/formatter.ts";
 
@@ -58,6 +59,8 @@ export interface PerceiveOptions {
   readonly axFallback?: boolean;
   /** Total element cap for the merged map; undefined keeps only the internal AX bounds. */
   readonly maxElements?: number;
+  /** Crop the screenshot to a specific element (elementId or CSS selector). */
+  readonly cropElement?: { readonly elementId?: number; readonly selector?: string };
 }
 
 const MAX_ATTEMPTS = 3;
@@ -209,14 +212,47 @@ async function captureOnce(
     };
   }
   // annotate:false means a clean screenshot, not no screenshot.
-  const { buffer, size } = await cleanFrame(page, { annotate: opts.annotate !== false }, async () => ({
-    buffer: await page.screenshot({
-      fullPage: opts.fullPage ?? false,
-      timeout: Math.max(1, Math.round(timeoutMs)),
-    }),
-    size: await viewportSizeOf(page),
-  }));
-  const screenshotPath = await savePng(buffer, opts.screenshotDir, opts.screenshotMaxBytes);
+  let buffer: Buffer | undefined;
+  let size: { width: number; height: number } | null = null;
+
+  if (opts.cropElement) {
+    const { cropElement } = opts;
+    try {
+      let locator: ReturnType<Page["locator"]> | null = null;
+      if (cropElement.elementId !== undefined) {
+        const sel = somSelector(cropElement.elementId);
+        const main = page.locator(sel);
+        if ((await main.count()) > 0) locator = main;
+      }
+      if (!locator && cropElement.selector) {
+        locator = page.locator(cropElement.selector);
+      }
+      if (locator) {
+        ({ buffer, size } = await cleanFrame(
+          page,
+          { annotate: opts.annotate !== false },
+          async () => {
+            const rawBuffer = await locator!.screenshot({ animations: "disabled", timeout: Math.max(100, Math.round(timeoutMs)) });
+            size = await viewportSizeOf(page);
+            return { buffer: rawBuffer, size };
+          },
+        ));
+      }
+    } catch {
+      // Element not found, detached, or actionability check failed — fall through to full-page.
+    }
+  }
+
+  if (!buffer) {
+    ({ buffer, size } = await cleanFrame(page, { annotate: opts.annotate !== false }, async () => ({
+      buffer: await page.screenshot({
+        fullPage: opts.fullPage ?? false,
+        timeout: Math.max(1, Math.round(timeoutMs)),
+      }),
+      size: await viewportSizeOf(page),
+    })));
+  }
+  const screenshotPath = await savePng(buffer!, opts.screenshotDir, opts.screenshotMaxBytes);
   return {
     elements,
     frames,

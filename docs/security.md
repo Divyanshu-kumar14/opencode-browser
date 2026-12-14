@@ -17,6 +17,7 @@ that OpenCode loads. The earlier Rust daemon design is kept at the git tag
 | Agent → page JS | `tools/evaluate.ts`, `index.ts` | `browser_eval` permission prompt, eval timeout |
 | Page → agent | `injected/dom-annotator.ts`, `core/ax-fallback.ts`, `core/telemetry.ts` | sensitive-input and URL redaction; scroll geometry is numbers only; page text is data, never instructions |
 | Local user → screenshots | `core/perception.ts` | owner-only directory and files |
+| Pixel-change detection | `core/crop.ts` | before/after screenshots are memory-only buffers; no temp files written to disk; comparison is capped at 500 ms with a 2 000 ms screenshot timeout |
 | Agent → disk (uploads) | `core/files.ts` | only regular files inside `OPENCODE_BROWSER_UPLOAD_DIR` or the download folder, resolved through symlinks first; 50 MB per file |
 | Page → disk (downloads) | `core/files.ts` | saved to an owner-only folder (0700) as 0600 files under a single safe name |
 | Agent → sites | `core/site-rules.ts`, `core/site-guard.ts` | optional allow / deny host lists on every page load in agent tabs, including clicks, redirects and popups |

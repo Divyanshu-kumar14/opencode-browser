@@ -109,6 +109,11 @@ export interface ResolvedConfig {
   readonly tabIdleMs: number;
   /** Perception budget per turn (no env var, default 15000 ms). */
   readonly perceptionTimeoutMs: number;
+  /**
+   * Detect visual changes that produce zero DOM mutations by comparing
+   * before/after screenshots (OPENCODE_BROWSER_PIXEL_CHANGE, default true).
+   */
+  readonly pixelChange: boolean;
 }
 
 function envBool(name: string, def: boolean): boolean {
@@ -203,5 +208,6 @@ export function loadConfig(): ResolvedConfig {
     challengeWaitMs: Math.max(0, envNum("OPENCODE_BROWSER_CHALLENGE_WAIT_MS", 15000)),
     tabIdleMs: Math.max(0, envNum("OPENCODE_BROWSER_TAB_IDLE_MS", 30 * 60 * 1000)),
     perceptionTimeoutMs: 15000,
+    pixelChange: envBool("OPENCODE_BROWSER_PIXEL_CHANGE", true),
   };
 }

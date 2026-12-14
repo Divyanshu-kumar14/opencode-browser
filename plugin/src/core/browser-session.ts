@@ -36,6 +36,7 @@ import {
 import { resolveViewport, viewportSizeOf } from "./viewport.ts";
 import { checkNavigationUrl, fingerprintUrl, redactUrl } from "./url-policy.ts";
 import { awaitChallenge, blockedNotice, DENIED_NOTICE, detectChallenge, HANDOFF_REASON, passedNotice } from "./challenge.ts";
+import { captureScreenshot, pixelsMatch } from "./crop.ts";
 
 /** Who is asking: the OpenCode session whose tool call this turn serves. */
 export interface TurnContext {
@@ -63,6 +64,8 @@ interface Intent {
   /** SoM badges on the screenshot (default true). */
   readonly annotate?: boolean;
   readonly fullPage?: boolean;
+  /** Crop the screenshot to a single element. */
+  readonly crop?: { readonly elementId?: number; readonly selector?: string };
   /** Runs after the HUD is settled at the end of the turn (e.g. a hand-off notice). */
   readonly after?: () => Promise<void>;
   /** The outcome built from the snapshot; default is a page outcome. */
@@ -86,6 +89,8 @@ export class PlaywrightBrowserSession implements BrowserSession {
   private readonly challengeWaited = new WeakMap<Page, string>();
   /** Last element map each session was shown, for element-map diffs. */
   private readonly elementDiffs = new ElementDiffTracker();
+  /** DOM activity snapshot captured by the most recent `withNetwork` call (for pixel-change detection). */
+  private _lastDomActivity: { read: () => Promise<{ n: number }>; dispose: () => void } | null = null;
   /**
    * `perceiveTab` is the perception adapter: core/perception.ts in
    * production, a stand-in in turn-loop tests.
@@ -191,6 +196,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
         budgetMs,
         annotate: intent.annotate ?? true,
         fullPage: intent.fullPage ?? false,
+        cropElement: intent.crop,
         // Reading is a text task: no screenshot unless asked for.
         screenshot: config.screenshots && (request.kind === "read" ? request.screenshot === true : request.screenshot !== false),
         axFallback: config.axFallback,
@@ -266,7 +272,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
       case "act":
         return this.actIntent(page, request.actions, sessionId).then((intent) => this.withChallenge(page, intent, sessionId));
       case "observe":
-        return this.withChallenge(page, { annotate: request.annotate !== false, fullPage: request.fullPage ?? false }, sessionId, false);
+        return this.withChallenge(page, { annotate: request.annotate !== false, fullPage: request.fullPage ?? false, crop: request.crop }, sessionId, false);
       case "inspect":
         return this.inspectIntent(page, request);
       case "viewport":
@@ -312,12 +318,34 @@ export class PlaywrightBrowserSession implements BrowserSession {
       throw new Error("browse_interact: pass `actions` or a single `type` action");
     }
     if (actions.length > 1) await hud.status(page, `Batch: ${actions.length} actions`);
+    // Capture a "before" screenshot for pixel-change detection. Memory-only, bounded.
+    const config = this.manager.getConfig();
+    const beforeBuf = config.pixelChange ? await captureScreenshot(page, 2000) : null;
     const { batch, settle } = await this.whileActing(sessionId, () =>
       this.withNetwork(page, async (activity) => {
         const batch = await execBatch(page, actions);
         return { batch, settle: await this.settle(page, activity) };
       }),
     );
+    // Read DOM mutation count captured by withNetwork before it was disposed.
+    let domMutationsZero = false;
+    if (this._lastDomActivity !== null) {
+      const d = await this._lastDomActivity.read();
+      domMutationsZero = d.n === 0;
+      this._lastDomActivity.dispose();
+      this._lastDomActivity = null;
+    }
+    let notice = batch.message ?? undefined;
+    // If zero DOM mutations, compare before/after screenshots for visual changes.
+    if (config.pixelChange && beforeBuf !== null && domMutationsZero) {
+      const afterBuf = await captureScreenshot(page, 500);
+      if (afterBuf !== null) {
+        try {
+          const matched = await pixelsMatch(beforeBuf, afterBuf);
+          if (matched) notice = [notice, "Page looks the same after action"].filter((s): s is string => !!s).join("\n");
+        } catch { /* pixel compare failed silently */ }
+      }
+    }
     if (batch.staleElementId !== null) {
       await hud.status(page, `Stopped at [${batch.staleElementId}] — stale`);
     } else if (actions.length > 1) {
@@ -325,7 +353,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
     }
     return {
       settle,
-      notice: batch.message,
+      notice: notice ?? undefined,
       metadata: { stoppedAt: batch.stoppedAt, batchMessage: batch.message ?? undefined },
     };
   }
@@ -706,6 +734,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
     const activity = trackNetwork(page);
     // Mutations are counted from before the action, so its synchronous reaction is seen.
     activity.dom = await trackDom(page);
+    this._lastDomActivity = activity.dom;
     try {
       return await run(activity);
     } finally {

@@ -6,13 +6,23 @@ import { z } from "zod";
 import type { ToolResult } from "../core/turn.ts";
 import { screenshotField, turnContext, type ToolCallContext, type ToolDeps } from "./types.ts";
 
+const cropSchema = z
+  .object({
+    elementId: z.number().optional().describe("Index into the current element map to crop."),
+    selector: z.string().optional().describe("CSS selector of the element to crop."),
+  })
+  .refine(d => d.elementId || d.selector, "Need one of elementId or selector")
+  .describe("Crop the screenshot to a single element.");
+
 export const schema = z
   .object({
     annotate: z.boolean().optional().default(true).describe("Draw SoM numbered badges on the screenshot"),
     fullPage: z.boolean().optional().default(false).describe("Capture the full scrollable page"),
+    crop: cropSchema.optional(),
     screenshot: screenshotField,
   })
-  .strict();
+  .strict()
+  .refine(d => !(d.fullPage && d.crop), "fullPage and crop are mutually exclusive");
 
 export type Input = z.infer<typeof schema>;
 
@@ -30,6 +40,7 @@ export async function execute(
     kind: "observe",
     annotate: input.annotate,
     fullPage: input.fullPage,
+    crop: input.crop,
     screenshot: input.screenshot,
   }, turnContext(context));
 }

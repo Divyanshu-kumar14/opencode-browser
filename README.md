@@ -50,6 +50,9 @@ so ids always match the page the agent is looking at.
 - Viewport position and scrollable containers in every map (`Scroll: y=…`, nested panel lines).
 - Element-map diffs (`OPENCODE_BROWSER_ELEMENT_DIFF=1`): a repeated look at a barely changed page
   prints only the lines that changed; unchanged ids stay valid.
+- Controls inside visible cross-origin iframes (embedded sign-in, payment, consent widgets) in the
+  same map, read from the browser's accessibility tree and actable by id
+  (`OPENCODE_BROWSER_AX_FALLBACK=0` turns it off).
 - Page text as markdown (`browse_read`) for articles, results and docs, in windows for long pages.
 - Annotated screenshots, optional per call (`screenshot: false`) or globally.
 - Console and network errors since the last call, plus queryable request and console history.
@@ -139,8 +142,10 @@ Notes:
   reported, so the page never freezes.
 - **Downloads** are saved and reported in the turn that started them, or the next turn if the
   browser starts the download late.
-- **Iframes:** same-origin frames appear in the element map marked `(in frame)`. Cross-origin frames
-  are listed by origin under "Frames not indexed".
+- **Iframes:** same-origin frames and visible cross-origin frames appear in the element map marked
+  `(in frame)`; a cross-origin frame's controls come from the accessibility tree. A frame whose
+  controls are not in the map (none are controls, off screen, capped, or the Turnstile check) is
+  listed by origin under "Frames not indexed".
 - **Schemas** are written once in zod and published as strict JSON Schema. Unknown fields are
   rejected, and cross-field rules (such as "goto needs a url") fail with `INVALID_INPUT`.
 - **`browse_eval` is not a sandbox:** the code runs with the page's privileges.
@@ -238,6 +243,7 @@ Everything is optional; set environment variables before starting OpenCode.
 | `OPENCODE_BROWSER_SCREENSHOT_MAX_MB` | `128` | Cap on the screenshot folder in MB; the oldest files are deleted first. `0` disables the cap. |
 | `OPENCODE_BROWSER_MAX_ELEMENTS` | `100` | Most elements in one element map. |
 | `OPENCODE_BROWSER_ELEMENT_DIFF` | `0` | Print only changed element-map lines when the same tab and URL changed in at most half its elements. Unshown ids are unchanged and stay valid. |
+| `OPENCODE_BROWSER_AX_FALLBACK` | `1` | Index controls inside visible cross-origin iframes through the browser's accessibility tree, so embedded widgets are in the map and actable by id. `0` leaves them as origin-only lines. |
 | `OPENCODE_BROWSER_MAX_TELEMETRY` | `200` | Most errors kept between calls. |
 
 **Files**
@@ -335,7 +341,10 @@ at the git tag `rust-daemon-archive`.
 - **OpenCode:** V2 plugin API (`@opencode/plugin` 2.x). Ending the HUD on idle relies on the
   experimental `experimental.idle` hook; without it the HUD falls back to its timeout.
 - **Known limits:**
-  - Cross-origin iframes are listed, not indexed; act on them by coordinates.
+  - Cross-origin iframes are read through the accessibility tree, so controls with no accessible
+    role (a bare clickable `div` without a role or `tabindex`), closed shadow roots, canvas-only
+    controls and frame text stay out of the map. A frame with no listed controls is an
+    origin-only line; use coordinates or hand the step to the user.
   - The Stop button and parallel subagents are tested against Chromium, but not yet in a live
     OpenCode session.
 

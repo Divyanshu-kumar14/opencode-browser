@@ -8,7 +8,8 @@
 
 import type { Page } from "playwright";
 import { InvalidInputError } from "./errors.ts";
-import { SENSITIVE_AUTOCOMPLETE, SOM_ATTRIBUTE } from "./som.ts";
+import { SENSITIVE_AUTOCOMPLETE, SOM_ATTRIBUTE, somSelector } from "./som.ts";
+import { frameContentOffset } from "./ax-fallback.ts";
 import { sanitizePageText } from "../utils/formatter.ts";
 
 const DEFAULT_COMPUTED_PROPS = [
@@ -49,7 +50,7 @@ export async function inspectElement(page: Page, input: InspectInput): Promise<I
   const target = input.elementId !== undefined ? String(input.elementId) : input.selector!;
   const extra = [...DEFAULT_COMPUTED_PROPS, ...(input.cssProperties ?? [])];
 
-  const info = await page.evaluate<
+  let info = await page.evaluate<
     InspectInfo | null,
     { mode: string; target: string; extra: string[]; attribute: string; sensitive: string[] }
   >(
@@ -158,6 +159,11 @@ export async function inspectElement(page: Page, input: InspectInput): Promise<I
     },
     { mode, target, extra, attribute: SOM_ATTRIBUTE, sensitive: [...SENSITIVE_AUTOCOMPLETE] },
   );
+  // An id from the AX fallback lives in a cross-origin frame the top probe
+  // cannot reach; the marker locates the element and its frame.
+  if (!info && input.elementId !== undefined) {
+    info = await inspectInFrames(page, input.elementId, extra);
+  }
 
   const lines: string[] = [];
   const clean = sanitizePageText;
@@ -192,4 +198,87 @@ export async function inspectElement(page: Page, input: InspectInput): Promise<I
   }
 
   return { lines, found: true };
+}
+
+/**
+ * `browse_inspect` for an id the top-document probe cannot see: the marker is
+ * inside a frame, so read it through the frame's own document and map the box
+ * back to the top viewport.
+ */
+async function inspectInFrames(
+  page: Page,
+  elementId: number,
+  extra: readonly string[],
+): Promise<InspectInfo | null> {
+  for (const frame of page.frames()) {
+    if (frame === page.mainFrame()) continue;
+    const handle = await frame.$(somSelector(elementId)).catch(() => null);
+    if (!handle) continue;
+    try {
+      const info = await handle.evaluate(
+        (el, args) => {
+          const ownerWin = el.ownerDocument.defaultView;
+          const style = ownerWin ? ownerWin.getComputedStyle(el) : null;
+          const local = el.getBoundingClientRect();
+          const autocomplete = String(el.getAttribute("autocomplete") || "")
+            .toLowerCase()
+            .split(/\s+/);
+          const secret =
+            (el.tagName === "INPUT" && String((el as HTMLInputElement).type).toLowerCase() === "password") ||
+            autocomplete.some((token: string) => args.sensitive.includes(token));
+          const attributes: Record<string, string> = {};
+          for (const attr of el.getAttributeNames()) {
+            const value = el.getAttribute(attr) ?? "";
+            attributes[attr] = secret && attr === "value" && value !== "" ? "[redacted]" : value;
+          }
+          const computed: Record<string, string> = {};
+          for (const p of args.extra) {
+            computed[p] = style ? style.getPropertyValue(p) : "";
+          }
+          const visibility: Record<string, string> = style
+            ? {
+                display: style.display,
+                visibility: style.visibility,
+                opacity: style.opacity,
+                pointerEvents: style.pointerEvents,
+              }
+            : {};
+          return {
+            tag: el.tagName.toLowerCase(),
+            role: el.getAttribute("role") || "",
+            classes: el.getAttribute("class") ?? "",
+            attributes,
+            innerText: ((el as HTMLElement).innerText || "").slice(0, 500),
+            bbox: {
+              x: Math.round(local.x),
+              y: Math.round(local.y),
+              width: Math.round(local.width),
+              height: Math.round(local.height),
+            },
+            visibility,
+            parent: el.parentElement ? el.parentElement.tagName.toLowerCase() : null,
+            childCount: el.children.length,
+            computed,
+          };
+        },
+        { extra: [...extra], sensitive: [...SENSITIVE_AUTOCOMPLETE] },
+      );
+      if (info) {
+        const offset = await frameContentOffset(frame);
+        if (info.bbox && offset) {
+          info.bbox = {
+            ...info.bbox,
+            x: info.bbox.x + Math.round(offset.x),
+            y: info.bbox.y + Math.round(offset.y),
+          };
+        }
+        return info;
+      }
+    } catch {
+      // The frame navigated between the lookup and the probe; try the next.
+    } finally {
+      await handle.dispose().catch(() => undefined);
+    }
+  }
+  return null;
 }

@@ -9,8 +9,8 @@
  *     clear this from the page.
  *
  * The agent cannot get past a check and must not try: the box sits in a
- * cross-origin iframe the element map never indexes, and every reload starts
- * the check over. In a visible browser the check often passes by itself
+ * cross-origin iframe that is never indexed, and every reload starts the
+ * check over. In a visible browser the check often passes by itself
  * within a few seconds. So a turn that lands on one waits for it to clear; if
  * it does not, the tab is handed to the user. A denial is reported at once.
  *
@@ -37,6 +37,15 @@ export const HANDOFF_REASON: Record<"interstitial" | "widget", string> = {
 const POLL_MS = 400;
 const DETECT_BOUND_MS = 1500;
 const TURNSTILE_HOST = "challenges.cloudflare.com";
+
+/** True when `url` is the Cloudflare check widget the agent must not touch. */
+export function isChallengeFrameUrl(url: string): boolean {
+  try {
+    return new URL(url).host === TURNSTILE_HOST;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Which check `page` shows, if any. A navigation mid-check destroys the
@@ -94,13 +103,7 @@ async function detectUnbounded(page: Page): Promise<ChallengeKind | null> {
 }
 
 async function visibleTurnstile(page: Page): Promise<boolean> {
-  const frames = page.frames().filter((frame) => {
-    try {
-      return new URL(frame.url()).host === TURNSTILE_HOST;
-    } catch {
-      return false;
-    }
-  });
+  const frames = page.frames().filter((frame) => isChallengeFrameUrl(frame.url()));
   for (const frame of frames) {
     const box = await frame
       .frameElement()

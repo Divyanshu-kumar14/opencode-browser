@@ -20,6 +20,7 @@ import type { Page } from "playwright";
 import type { Telemetry } from "./telemetry.ts";
 import { viewportSizeOf } from "./viewport.ts";
 import { cleanFrame, indexPage } from "./page-agent.ts";
+import { clearCrossOriginMarkers, indexCrossOriginFrames, withoutIndexedFrames } from "./ax-fallback.ts";
 import { ensurePrivateDir } from "./files.ts";
 import type { ElementLine, ScrollState, UnindexedFrame } from "../utils/formatter.ts";
 
@@ -53,6 +54,10 @@ export interface PerceiveOptions {
   readonly screenshot?: boolean;
   /** Pages whose telemetry this perception reports (default: the perceived page). */
   readonly telemetryPages?: readonly Page[];
+  /** Index cross-origin iframe controls through the accessibility tree (default true). */
+  readonly axFallback?: boolean;
+  /** Total element cap for the merged map; undefined keeps only the internal AX bounds. */
+  readonly maxElements?: number;
 }
 
 const MAX_ATTEMPTS = 3;
@@ -186,7 +191,12 @@ async function captureOnce(
   opts: PerceiveOptions,
   timeoutMs: number,
 ): Promise<Omit<Perception, "telemetryEvents" | "notice">> {
-  const { elements, frames, scroll } = await indexPage(page);
+  const axOn = opts.axFallback !== false;
+  if (axOn) await clearCrossOriginMarkers(page);
+  const indexed = await indexPage(page);
+  const { elements, frames, scroll } = axOn
+    ? await mergeAxFallback(page, indexed, opts, timeoutMs)
+    : indexed;
   if (opts.screenshot === false) {
     const size = await viewportSizeOf(page);
     return {
@@ -215,6 +225,32 @@ async function captureOnce(
     width: size?.width ?? null,
     height: size?.height ?? null,
   };
+}
+
+/** Merge AX frame controls after the DOM map; a fallback failure changes nothing. */
+async function mergeAxFallback(
+  page: Page,
+  indexed: Awaited<ReturnType<typeof indexPage>>,
+  opts: PerceiveOptions,
+  timeoutMs: number,
+): Promise<Awaited<ReturnType<typeof indexPage>>> {
+  const viewport = await viewportSizeOf(page);
+  try {
+    const result = await indexCrossOriginFrames(page, {
+      firstId: indexed.elements.length + 1,
+      maxElements: opts.maxElements ?? Number.MAX_SAFE_INTEGER,
+      deadline: Date.now() + Math.max(1, timeoutMs),
+      viewport,
+    });
+    if (result.elements.length === 0) return indexed;
+    return {
+      elements: [...indexed.elements, ...result.elements],
+      frames: withoutIndexedFrames(indexed.frames, result.frames),
+      ...(indexed.scroll === undefined ? {} : { scroll: indexed.scroll }),
+    };
+  } catch {
+    return indexed;
+  }
 }
 
 /** Delta drain: only telemetry generated since the last tool call. */

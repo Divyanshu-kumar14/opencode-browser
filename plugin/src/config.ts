@@ -42,6 +42,12 @@ export interface ResolvedConfig {
    */
   readonly elementDiff: boolean;
   /**
+   * Index controls inside visible cross-origin iframes through the browser's
+   * accessibility tree, so embedded widgets are in the map and actable by id
+   * (OPENCODE_BROWSER_AX_FALLBACK, default true).
+   */
+  readonly axFallback: boolean;
+  /**
    * Folder uploads may read from, besides the download folder
    * (OPENCODE_BROWSER_UPLOAD_DIR, default the folder OpenCode runs in).
    */
@@ -169,6 +175,7 @@ export function loadConfig(): ResolvedConfig {
     hudTimeoutMs: envNum("OPENCODE_BROWSER_HUD_TIMEOUT_MS", 30000),
     screenshots: envBool("OPENCODE_BROWSER_SCREENSHOTS", true),
     elementDiff: envBool("OPENCODE_BROWSER_ELEMENT_DIFF", false),
+    axFallback: envBool("OPENCODE_BROWSER_AX_FALLBACK", true),
     uploadDir: path.resolve(process.env["OPENCODE_BROWSER_UPLOAD_DIR"] ?? process.cwd()),
     downloadDir: path.resolve(
       process.env["OPENCODE_BROWSER_DOWNLOAD_DIR"] ?? path.join(os.tmpdir(), "opencode", "browser-downloads"),

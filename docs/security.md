@@ -15,7 +15,7 @@ that OpenCode loads. The earlier Rust daemon design is kept at the git tag
 |---|---|---|
 | Agent → navigation | `core/url-policy.ts`, `core/browser-session.ts` | scheme allowlist on `browse_navigate goto` |
 | Agent → page JS | `tools/evaluate.ts`, `index.ts` | `browser_eval` permission prompt, eval timeout |
-| Page → agent | `injected/dom-annotator.ts`, `core/telemetry.ts` | sensitive-input and URL redaction; scroll geometry is numbers only; page text is data, never instructions |
+| Page → agent | `injected/dom-annotator.ts`, `core/ax-fallback.ts`, `core/telemetry.ts` | sensitive-input and URL redaction; scroll geometry is numbers only; page text is data, never instructions |
 | Local user → screenshots | `core/perception.ts` | owner-only directory and files |
 | Agent → disk (uploads) | `core/files.ts` | only regular files inside `OPENCODE_BROWSER_UPLOAD_DIR` or the download folder, resolved through symlinks first; 50 MB per file |
 | Page → disk (downloads) | `core/files.ts` | saved to an owner-only folder (0700) as 0600 files under a single safe name |
@@ -82,6 +82,33 @@ cookies visible to JS, call same-origin APIs, and post data anywhere.
   drops containers without a selector, caps the list at six, and clamps
   position and percentage before formatting. Geometry is data, never
   instructions.
+
+### Cross-origin iframe controls (AX fallback)
+
+Cross-origin iframes are opaque to the page script, so their controls are read
+from the browser's accessibility tree (`core/ax-fallback.ts`), on by default
+with `OPENCODE_BROWSER_AX_FALLBACK=1`:
+
+- Only visible cross-origin root frames are visited (12 per perception, 4 000
+  AX nodes, 750 ms, and the remaining element budget). The Cloudflare check
+  widget (`challenges.cloudflare.com`) is never visited, so the hand-off rule
+  for checks still holds.
+- The AX tree supplies role, accessible name and value, and the DOM probe
+  supplies geometry plus only `type`, `autocomplete`, `href`, `disabled` and
+  `aria-disabled`. `DOM.describeNode` / `DOM.getAttributes` are never used:
+  they would return a password's raw `value` attribute.
+- Password, `cc-number`, `cc-csc` and `one-time-code` values are shown as
+  `value="[redacted]"`; the plaintext never crosses the CDP connection in the
+  map. Values and labels are flattened and capped at 60 characters.
+- To make an id actionable, the host writes `data-opencode-id="N"` into the
+  third-party frame through `Runtime.callFunctionOn`. The top page cannot read
+  that attribute across the origin boundary, and every perception clears old
+  markers in every frame first, so a reused id cannot resolve to a stale
+  element in another frame. `OPENCODE_BROWSER_AX_FALLBACK=0` disables both the
+  indexing and the clearing.
+- A failed CDP session, timeout, navigation or closed frame drops that frame;
+  perception still returns the DOM map and the frame's origin-only line. The
+  fallback never fails a turn.
 
 ### Console and network telemetry
 

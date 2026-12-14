@@ -1,8 +1,9 @@
 /// <reference lib="dom" />
 /**
- * Iframes: same-origin frames are indexed and actable by id; cross-origin
- * frames are listed by origin without their contents. Skips when Chromium
- * cannot launch unless OPENCODE_BROWSER_E2E=1.
+ * Iframes: same-origin and cross-origin frame controls are indexed and actable
+ * by id; a cross-origin frame is still unreadable from the page script, so its
+ * map data comes from the accessibility tree. Skips when Chromium cannot
+ * launch unless OPENCODE_BROWSER_E2E=1.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { ToolResult } from "../src/core/turn.ts";
@@ -129,12 +130,12 @@ describe("iframes", () => {
     expect(out).not.toContain("hunter2-in-frame");
   }, 60000);
 
-  test("a cross-origin frame is listed by origin, its contents are not", async () => {
+  test("a cross-origin frame's controls are indexed without reading its DOM", async () => {
     if (!ready()) return;
     const out = await framedPage();
-    expect(out).toContain("## Frames not indexed");
-    expect(out).toMatch(/http:\/\/localhost:\d+ .*cross-origin/);
-    expect(out).not.toContain("Second tab");
+    // The page script still cannot read the frame; the link comes from AX.
+    expect(line(out, "Only link on second")).toContain("(in frame)");
+    expect(out).not.toContain("## Frames not indexed");
   }, 60000);
 
   test("inspect finds an element in a frame by id", async () => {

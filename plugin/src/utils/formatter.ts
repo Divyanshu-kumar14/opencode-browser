@@ -64,7 +64,7 @@ export interface ElementMapDiff {
   readonly unchanged: number;
 }
 
-/** A visible cross-origin frame: listed by origin, contents not readable. */
+/** A visible cross-origin frame whose controls are not in this turn's map. */
 export interface UnindexedFrame {
   readonly origin: string;
   readonly bbox: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };

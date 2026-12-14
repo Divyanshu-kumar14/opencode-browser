@@ -450,6 +450,8 @@ function perceptionPage(opts: { races?: number; screenshot?: () => Promise<Buffe
     waitForLoadState: async () => void events.push("load"),
     isClosed: () => false,
     viewportSize: () => ({ width: 1280, height: 720 }),
+    // No frames in the double; the AX fallback has nothing to visit.
+    frames: () => [],
   };
   return page;
 }
@@ -523,6 +525,7 @@ describe("perception", () => {
       evaluate: () => new Promise<never>(() => undefined),
       isClosed: () => false,
       viewportSize: () => null,
+      frames: () => [],
     };
     const outcome = await Promise.race([
       perceive(page as unknown as Page, { ...perceiveOpts(), deadline: Date.now() + 50, budgetMs: 50 }),

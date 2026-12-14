@@ -193,6 +193,8 @@ export class PlaywrightBrowserSession implements BrowserSession {
         fullPage: intent.fullPage ?? false,
         // Reading is a text task: no screenshot unless asked for.
         screenshot: config.screenshots && (request.kind === "read" ? request.screenshot === true : request.screenshot !== false),
+        axFallback: config.axFallback,
+        maxElements: config.maxElements,
       });
       const touched = target === page ? [page] : [page, target];
       // A download the intent started is usually written within moments.

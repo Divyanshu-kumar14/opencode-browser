@@ -140,7 +140,6 @@ export class BrowserSessionManager {
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   /** Tail of each session's turn queue; a turn waits for that session's previous one. */
   private readonly turnQueues = new Map<string, Promise<void>>();
-  private turnsActive = 0;
 
   constructor(config?: Partial<ResolvedConfig>) {
     this.config = { ...loadConfig(), ...(config ?? {}) };
@@ -203,12 +202,10 @@ export class BrowserSessionManager {
     });
     this.turnQueues.set(sessionId, mine);
     await previous;
-    this.turnsActive += 1;
     this.lastUsed.set(sessionId, Date.now());
     try {
       return await fn();
     } finally {
-      this.turnsActive -= 1;
       this.lastUsed.set(sessionId, Date.now());
       release();
       // Forget an idle session's queue.
@@ -282,11 +279,6 @@ export class BrowserSessionManager {
     };
     if (typeof timer.unref === "function") timer.unref();
     this.sweepTimer = timer as unknown as ReturnType<typeof setInterval>;
-  }
-
-  /** True while any session's turn is running. */
-  isTurnActive(): boolean {
-    return this.turnsActive > 0;
   }
 
   /**

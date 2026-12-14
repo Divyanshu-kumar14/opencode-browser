@@ -114,6 +114,15 @@ with `OPENCODE_BROWSER_AX_FALLBACK=1`:
 - A failed CDP session, timeout, navigation or closed frame drops that frame;
   perception still returns the DOM map and the frame's origin-only line. The
   fallback never fails a turn.
+- **Closed shadow roots** in the main document get the same treatment
+  (`core/closed-shadow.ts`): one bounded `DOM.getDocument` detects them, the
+  main frame's AX tree supplies controls, and the probe reads the same safe
+  fields. No CSS locator can pierce a closed root, so perception registers
+  each control's viewport center and actions land there by mouse/keyboard;
+  the registry is replaced every perception and cleared when the pass does
+  not run, so a reused id never resolves to a stale position. Closed
+  shadows inside iframes are not covered (the cross-origin probe still
+  rejects closed-root nodes there).
 
 ### Console and network telemetry
 
@@ -215,13 +224,19 @@ with `OPENCODE_BROWSER_AX_FALLBACK=1`:
 
 ### Not protected
 
-- **Dialogs:** there is no dialog policy. An `alert`/`confirm`/`prompt` can
-  block the page until it is handled.
-- **Uploads:** there is no upload tool, and so no upload path checks.
-- **Redirects:** there is no re-check after load. A page or redirect can still
-  land on a scheme that `goto` would reject.
-- **Tabs:** there is no per-session tab ownership. Every OpenCode session in
-  the process shares one browser, one profile, and the same tabs.
+- **Dialogs:** alerts and `beforeunload` are accepted and confirms/prompts
+  dismissed by default (`core/dialogs.ts`), always reported, with
+  `browse_dialog` able to override the next one. A page can still spin its
+  main thread before any dialog fires.
+- **Redirects:** only `browse_navigate goto` is scheme-checked. Clicks,
+  redirects and popups are host-checked by SiteGuard only when site rules
+  are set, and no scheme is re-checked after a redirect.
+- **Shared context:** one browser, profile and context serve every session
+  in the process. Tabs are per-session owned (`core/tab-tracker.ts`) and the
+  user's tabs are never claimed, but loading a storage state or starting a
+  trace changes/records the shared context for all agent tabs, and saved
+  states and trace files are visible to every session. Treat anyone who can
+  call `browse_*` tools as holding the profile's credentials.
 - **Page content** can still attack the browser itself (standard CDP caveat),
   and JS in the page can read the profile's cookies exactly as in normal
   browsing.

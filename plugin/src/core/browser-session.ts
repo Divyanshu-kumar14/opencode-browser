@@ -235,8 +235,11 @@ export class PlaywrightBrowserSession implements BrowserSession {
         ...touched.flatMap((tab) => this.manager.downloads.take(tab).map((note) => `Download: ${note}`)),
         ...touched.flatMap((tab) => this.manager.sites.take(tab).map((note) => `Blocked: ${note}`)),
       ].join("\n");
+      const cropNote = perception.cropFallback
+        ? "Crop target was not found or not capturable; showing the full page instead."
+        : null;
       const notice =
-        [staleNotice, intent.notice, dialogNotes, perception.notice, pending === null ? null : pendingNotice(pending)]
+        [staleNotice, intent.notice, dialogNotes, cropNote, perception.notice, pending === null ? null : pendingNotice(pending)]
           .filter((n): n is string => !!n)
           .join("\n\n") || null;
       const rawUrl = target.url();
@@ -267,6 +270,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
         settled: intent.settle?.settled,
         durationMs: intent.settle?.durationMs,
         notice,
+        ...(perception.cropFallback ? { cropFallback: true } : {}),
       };
       const metadata = intent.metadata ?? {};
       afterTurn = intent.after;
@@ -291,7 +295,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
       case "upload":
         return this.whileActing(sessionId, () => this.uploadIntent(page, request));
       case "network":
-        return Promise.resolve(this.networkIntent(page, request));
+        return this.networkIntent(page, request);
       case "route":
         return this.routeIntent(page, request, sessionId);
       case "state":
@@ -420,7 +424,10 @@ export class PlaywrightBrowserSession implements BrowserSession {
     return { settle, metadata: { viewport: resolved ?? (await viewportSizeOf(page)) } };
   }
 
-  private networkIntent(page: Page, request: Extract<TurnRequest, { kind: "network" }>): Intent {
+  private async networkIntent(page: Page, request: Extract<TurnRequest, { kind: "network" }>): Promise<Intent> {
+    // A just-finished error response may still be capturing its body snippet;
+    // wait briefly (bounded) so the listing includes it.
+    if (request.includeErrorBodies) await this.manager.network.whenIdle(page, 250);
     const query = {
       ...(request.filter === undefined ? {} : { filter: request.filter }),
       onlyErrors: request.onlyErrors,

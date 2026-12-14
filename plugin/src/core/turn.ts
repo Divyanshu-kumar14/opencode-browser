@@ -157,6 +157,8 @@ export interface TurnSnapshot {
   readonly settled?: boolean;
   readonly durationMs?: number;
   readonly notice?: string | null;
+  /** True when a requested crop fell back to a full-page screenshot. */
+  readonly cropFallback?: boolean;
 }
 
 export type TurnOutcome =
@@ -261,6 +263,7 @@ export function formatTurn(outcome: TurnOutcome): ToolResult {
       width: snapshot.width,
       height: snapshot.height,
       elementCount: snapshot.elements.length,
+      ...(snapshot.cropFallback ? { cropFallback: true } : {}),
       ...(outcome.kind === "read"
         ? { total: outcome.window.total, offset: outcome.window.offset, nextOffset: outcome.window.nextOffset }
         : {}),

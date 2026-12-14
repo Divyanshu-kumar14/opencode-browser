@@ -630,8 +630,9 @@ describe("Group 4: perception and timeouts", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Group 5: session and tab lifecycle (1.4, 1.8, 1.11, 1.24; 1.22 and 1.27
-// are in bugfix.signals.test.ts and bugfix.unit.test.ts)
+// Group 5: session and tab lifecycle (1.4, 1.8, 1.11, 1.24; 1.22 is in
+// bugfix.signals.test.ts. 1.27's background viewport watcher no longer
+// exists in src, so there is nothing left to resize mid-turn.)
 // ---------------------------------------------------------------------------
 
 /** A manager + session that has not launched Chromium yet. */

@@ -3,7 +3,9 @@
  * Runs without a browser.
  */
 import { describe, expect, test } from "bun:test";
+import type { Page } from "playwright";
 import { networkBodyOf } from "../src/core/error-body.ts";
+import { NetworkLog } from "../src/core/network-log.ts";
 
 describe("networkBodyOf", () => {
   const body = (status: number, contentType: string, rawBody: string) => ({
@@ -98,5 +100,86 @@ describe("networkBodyOf", () => {
     };
     const snippet = await networkBodyOf(brokenResponse);
     expect(snippet).toBeUndefined();
+  });
+});
+
+describe("NetworkLog.whenIdle", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  function fakePage() {
+    const handlers = new Map<string, (arg: never) => void>();
+    return {
+      on(event: string, fn: (arg: never) => void) {
+        handlers.set(event, fn);
+        return this;
+      },
+      emit(event: string, arg: unknown) {
+        handlers.get(event)?.(arg as never);
+      },
+    };
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  function fakeRequest(bodyPromise: Promise<Buffer>) {
+    const response = {
+      status: () => 500,
+      headers: () => ({ "content-type": "application/json" }),
+      body: () => bodyPromise,
+    };
+    return {
+      url: () => "http://x.test/api",
+      method: () => "GET",
+      resourceType: () => "fetch",
+      response: async () => response,
+      failure: () => null,
+    };
+  }
+
+  test("whenIdle waits for an in-flight body capture, then the snippet is listed", async () => {
+    const log = new NetworkLog();
+    const page = fakePage();
+    log.attach(page as unknown as Page);
+    const body = deferred<Buffer>();
+    const req = fakeRequest(body.promise);
+    page.emit("request", req);
+    page.emit("requestfinished", req);
+    await sleep(20); // let response() resolve and the capture start
+
+    let idleDone = false;
+    const idle = log.whenIdle(page, 2000).then(() => {
+      idleDone = true;
+    });
+    await sleep(40);
+    expect(idleDone).toBe(false);
+
+    body.resolve(Buffer.from('{"message":"boom"}'));
+    await idle;
+    expect(idleDone).toBe(true);
+    const rows = log.requests(page, {});
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.bodySnippet).toContain("boom");
+  });
+
+  test("whenIdle gives up at the deadline instead of hanging", async () => {
+    const log = new NetworkLog();
+    const page = fakePage();
+    log.attach(page as unknown as Page);
+    const never = deferred<Buffer>();
+    const req = fakeRequest(never.promise);
+    page.emit("request", req);
+    page.emit("requestfinished", req);
+    await sleep(20);
+
+    const started = Date.now();
+    await log.whenIdle(page, 70);
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(log.requests(page, {})[0]!.bodySnippet).toBeUndefined();
   });
 });

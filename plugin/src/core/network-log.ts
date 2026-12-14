@@ -56,6 +56,8 @@ interface PageHistory {
   readonly requests: RequestEntry[];
   readonly console: ConsoleEntry[];
   readonly open: WeakMap<object, RequestEntry>;
+  /** Body captures still in flight; `whenIdle` waits (bounded) for these. */
+  readonly pendingBodies: Set<Promise<void>>;
 }
 
 export class NetworkLog {
@@ -66,7 +68,7 @@ export class NetworkLog {
 
   attach(page: Pick<Page, "on">): void {
     if (this.pages.has(page)) return;
-    const history: PageHistory = { requests: [], console: [], open: new WeakMap() };
+    const history: PageHistory = { requests: [], console: [], open: new WeakMap(), pendingBodies: new Set() };
     this.pages.set(page, history);
     const on = page.on.bind(page) as unknown as (event: string, fn: (arg: never) => void) => void;
     on("request", (req: RequestLike) => {
@@ -93,15 +95,17 @@ export class NetworkLog {
         .then((response) => {
           if (!response) return;
           entry.status = response.status();
-          // Capture body snippet for error responses (fire-and-forget).
+          // Capture the body snippet for error responses. Tracked so a
+          // browse_network call asking for bodies can wait (bounded) for
+          // captures already in flight instead of reporting none.
           if (entry.status >= 400) {
-            response
-              .body()
-              .then((buf) => networkBodyOf(response))
+            const capture = networkBodyOf(response)
               .then((snippet) => {
                 if (snippet !== undefined && snippet !== "") entry.bodySnippet = snippet;
               })
               .catch(() => undefined);
+            history.pendingBodies.add(capture);
+            void capture.finally(() => history.pendingBodies.delete(capture));
           }
         })
         .catch(() => undefined);
@@ -136,6 +140,24 @@ export class NetworkLog {
       return needle === undefined || e.text.toLowerCase().includes(needle);
     });
     return newest(kept, query.limit);
+  }
+
+  /**
+   * Resolve once no body capture for this tab is in flight, or after
+   * `timeoutMs` — whichever comes first. Lets an `includeErrorBodies` listing
+   * include snippets for requests that finished moments ago.
+   */
+  async whenIdle(page: object, timeoutMs: number): Promise<void> {
+    const history = this.pages.get(page);
+    if (history === undefined || history.pendingBodies.size === 0) return;
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    while (history.pendingBodies.size > 0 && Date.now() < deadline) {
+      const remaining = deadline - Date.now();
+      await Promise.race([
+        Promise.allSettled([...history.pendingBodies]),
+        new Promise((resolve) => setTimeout(resolve, Math.min(remaining, 50))),
+      ]);
+    }
   }
 }
 

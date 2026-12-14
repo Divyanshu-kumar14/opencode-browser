@@ -25,7 +25,7 @@ The numbered badges painted on a page only while a screenshot is taken, so the a
 _Avoid_: annotations, labels
 
 **AX fallback**:
-The accessibility-tree path that puts controls from visible cross-origin iframes into the element map, so an embedded widget is actable by number without reading its document.
+The accessibility-tree path that puts controls from visible cross-origin iframes and closed shadow roots into the element map, so an embedded widget is actable by number without reading its document.
 _Avoid_: CDP indexing, cross-origin crawl
 
 **Route**:

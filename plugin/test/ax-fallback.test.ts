@@ -13,7 +13,13 @@ import {
   isSensitiveField,
   withoutIndexedFrames,
 } from "../src/core/ax-fallback.ts";
-import type { UnindexedFrame } from "../src/utils/formatter.ts";
+import { formatElementLine, type UnindexedFrame } from "../src/utils/formatter.ts";
+import { diffElementMaps } from "../src/core/element-diff.ts";
+import {
+  clearClosedShadowTargets,
+  closedShadowTarget,
+  rememberClosedShadowTargets,
+} from "../src/core/closed-shadow.ts";
 
 const node = (role: string, extra: Record<string, unknown> = {}) => ({
   ignored: false,
@@ -139,6 +145,46 @@ describe("axElementLine", () => {
   test("disabled is carried only when set", () => {
     expect(axElementLine({ ...base, disabled: true }).disabled).toBe(true);
     expect(axElementLine(base).disabled).toBeUndefined();
+  });
+
+  test("a closed-shadow line is marked as such, not in-frame", () => {
+    const line = axElementLine({ ...base, closedShadow: true });
+    expect(line.closedShadow).toBe(true);
+    expect(line.inFrame).toBeUndefined();
+    expect(formatElementLine(line)).toContain("(closed shadow)");
+    expect(formatElementLine(line)).not.toContain("(in frame)");
+  });
+
+  test("a closed-shadow change counts as a changed element in diffs", () => {
+    const mk = (id: number, closedShadow = false) =>
+      axElementLine({ ...base, id, name: `Btn ${id}`, closedShadow });
+    const before = [mk(1), mk(2), mk(3), mk(4)];
+    const after = [mk(1, true), mk(2), mk(3), mk(4)];
+    const diff = diffElementMaps(before, after);
+    expect(diff.mode).toBe("changes");
+    expect(diff.added).toHaveLength(1);
+    expect(diff.removed).toHaveLength(1);
+    expect(diff.unchanged).toBe(3);
+  });
+});
+
+describe("closed-shadow target registry", () => {
+  test("remember, look up, replace, clear", () => {
+    const page = {};
+    const target = {
+      x: 10, y: 20, width: 30, height: 40,
+      tag: "button", role: "button", label: "ClosedBtn", sensitive: false,
+    };
+    expect(closedShadowTarget(page, 3)).toBeUndefined();
+    rememberClosedShadowTargets(page, new Map([[3, target]]));
+    expect(closedShadowTarget(page, 3)).toEqual(target);
+    // A new perception replaces the map wholesale (stale ids are gone).
+    rememberClosedShadowTargets(page, new Map());
+    expect(closedShadowTarget(page, 3)).toBeUndefined();
+    rememberClosedShadowTargets(page, new Map([[4, target]]));
+    expect(closedShadowTarget(page, 4)).toEqual(target);
+    clearClosedShadowTargets(page);
+    expect(closedShadowTarget(page, 4)).toBeUndefined();
   });
 });
 

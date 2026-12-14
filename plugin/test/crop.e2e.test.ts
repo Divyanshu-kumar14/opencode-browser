@@ -61,6 +61,12 @@ beforeAll(async () => {
       if (url.pathname === "/card") body = CARD_HTML;
       else if (url.pathname === "/dom-mutate") body = DOM_MUTATE_HTML;
       else if (url.pathname === "/pixel") body = PIXEL_HTML;
+      else if (url.pathname === "/crop-parent") {
+        const host = url.host.replace("127.0.0.1", "localhost");
+        body = `<!doctype html><title>Parent</title><h1>Parent</h1><iframe src="http://${host}/crop-child" style="width:320px;height:140px;border:0"></iframe>`;
+      } else if (url.pathname === "/crop-child") {
+        body = `<!doctype html><title>Child</title><body style="margin:0"><button id=pay style="width:200px;height:60px">CrossFrameBtn</button></body>`;
+      }
       return new Response(body, { headers: { "content-type": "text/html" } });
     },
   });
@@ -122,10 +128,33 @@ describe("browse_snapshot crop", () => {
     expect(result).toContain("Screenshot");
   }, 30000);
 
-  test("crop falls back to full-page when element not found", async () => {
+  test("crop falls back to full-page when element not found, and says so", async () => {
     if (!ready()) return;
-    const result = text(await env!.session.turn({ kind: "observe", crop: { elementId: 999 } }));
-    expect(result).toContain("## Interactive elements");
+    const result = await env!.session.turn({ kind: "observe", crop: { elementId: 999 } });
+    expect(text(result)).toContain("## Interactive elements");
+    expect(text(result)).toContain("Crop target was not found");
+    expect(result.metadata?.["cropFallback"]).toBe(true);
+  }, 30000);
+
+  test("crop by elementId works for a cross-origin frame element (AX id)", async () => {
+    if (!ready()) return;
+    await env!.session.turn({ kind: "navigate", action: "goto", url: base + "/crop-parent" });
+    const child = page().frames().find((f) => f.url().includes("/crop-child"));
+    await child?.waitForSelector("#pay", { timeout: 10000 }).catch(() => undefined);
+
+    const full = text(await env!.session.turn({ kind: "observe" }));
+    const btnId = idOf(full, "CrossFrameBtn");
+    expect(btnId).toBeGreaterThan(0);
+    const fullPath = full.match(/## Screenshot: (.*?) /)?.[1] ?? "";
+
+    const cropResult = await env!.session.turn({ kind: "observe", crop: { elementId: btnId } });
+    expect(cropResult.metadata?.["cropFallback"]).toBeUndefined();
+    expect(text(cropResult)).not.toContain("Crop target was not found");
+    const cropPath = String(cropResult.metadata?.screenshotPath) as string;
+    expect(fs.existsSync(cropPath)).toBe(true);
+    if (fullPath && fs.existsSync(fullPath)) {
+      expect(fs.statSync(cropPath).size).toBeLessThan(fs.statSync(fullPath).size * 0.5);
+    }
   }, 30000);
 });
 

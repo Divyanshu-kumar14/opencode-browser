@@ -14,6 +14,7 @@ import type { ElementHandle, Page, Locator } from "playwright";
 import { InvalidInputError } from "./errors.ts";
 import { somSelector } from "./som.ts";
 import { hud } from "./page-agent.ts";
+import { closedShadowTarget } from "./closed-shadow.ts";
 import { sanitizePageText, type ElementLine } from "../utils/formatter.ts";
 
 export type ActionType =
@@ -112,7 +113,10 @@ export async function resolveLocator(page: Page, action: Action): Promise<Locato
 
 /** Re-verify that an elementId target still exists in the live DOM (or a same-origin frame). */
 export async function elementExists(page: Page, elementId: number): Promise<boolean> {
-  return (await (await locateId(page, elementId)).count()) > 0;
+  if ((await (await locateId(page, elementId)).count()) > 0) return true;
+  // A closed-shadow id has no locator anywhere; its registered center from
+  // the last perception is the existence signal.
+  return closedShadowTarget(page, elementId) !== undefined;
 }
 
 /** Get the center point of an action target, or null. */
@@ -125,6 +129,13 @@ export async function targetCenter(
   }
   const loc = await resolveLocator(page, action);
   if (!loc) return null;
+  if ((await loc.count().catch(() => 0)) === 0) {
+    // No locator anywhere (a closed-shadow id): the registered center is
+    // the target, and mouse actions land there.
+    const shadow =
+      action.elementId !== undefined ? closedShadowTarget(page, action.elementId) : undefined;
+    return shadow ? { x: shadow.x, y: shadow.y } : null;
+  }
   const box = await loc.boundingBox();
   if (!box) return null;
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -144,6 +155,12 @@ export async function execAction(page: Page, action: Action): Promise<void> {
   }
   const center = await targetCenter(page, action);
   const loc = await resolveLocator(page, action);
+  // A locator that matches nothing (a closed-shadow id: no CSS locator can
+  // pierce its root) must not be clicked — it would wait out the action
+  // timeout. Its registered center drives the mouse paths instead.
+  const locFound = loc !== null && (await loc.count().catch(() => 0)) > 0;
+  const shadowTarget =
+    action.elementId !== undefined ? closedShadowTarget(page, action.elementId) : undefined;
   const label =
     action.elementId !== undefined
       ? `[${action.elementId}]`
@@ -153,7 +170,7 @@ export async function execAction(page: Page, action: Action): Promise<void> {
   switch (action.type) {
     case "click": {
       if (center) await hud.cursor(page, center.x, center.y);
-      if (loc) {
+      if (locFound && loc) {
         // noWaitAfter: a link to a server that never answers must not turn a
         // click that worked into a timeout error; settle reports the pending page.
         await loc.click({ noWaitAfter: true });
@@ -165,23 +182,27 @@ export async function execAction(page: Page, action: Action): Promise<void> {
     }
     case "double_click": {
       if (center) await hud.cursor(page, center.x, center.y);
-      if (loc) await loc.dblclick({ noWaitAfter: true });
+      if (locFound && loc) await loc.dblclick({ noWaitAfter: true });
       else if (center) await page.mouse.dblclick(center.x, center.y);
       if (center) void hud.ripple(page, center.x, center.y);
       break;
     }
     case "right_click": {
       if (center) await hud.cursor(page, center.x, center.y);
-      if (loc) await loc.click({ button: "right", noWaitAfter: true });
+      if (locFound && loc) await loc.click({ button: "right", noWaitAfter: true });
       else if (center)
         await page.mouse.click(center.x, center.y, { button: "right" });
       if (center) void hud.ripple(page, center.x, center.y);
       break;
     }
     case "type": {
-      if (loc) {
+      if (locFound && loc) {
         await loc.focus();
         await loc.pressSequentially(action.text ?? "");
+      } else if (shadowTarget) {
+        // Closed shadow: click focuses the field, then real keystrokes land.
+        await page.mouse.click(shadowTarget.x, shadowTarget.y);
+        await page.keyboard.type(action.text ?? "");
       } else {
         // No explicit target: type into whatever already holds focus (canvas
         // text editors, contenteditable regions, custom widgets).
@@ -191,9 +212,13 @@ export async function execAction(page: Page, action: Action): Promise<void> {
       break;
     }
     case "clear_and_type": {
-      if (loc) {
+      if (locFound && loc) {
         await loc.focus();
         await loc.fill(action.text ?? "");
+      } else if (shadowTarget) {
+        await page.mouse.click(shadowTarget.x, shadowTarget.y);
+        await page.keyboard.press("Control+A");
+        await page.keyboard.type(action.text ?? "");
       } else if (center) {
         const element = await elementAtPoint(page, center);
         if (!element) throw new Error(`clear_and_type: no element at (${center.x}, ${center.y})`);
@@ -212,7 +237,7 @@ export async function execAction(page: Page, action: Action): Promise<void> {
     }
     case "hover": {
       if (center) await hud.cursor(page, center.x, center.y);
-      if (loc) await loc.hover();
+      if (locFound && loc) await loc.hover();
       else if (center) await page.mouse.move(center.x, center.y);
       break;
     }
@@ -220,7 +245,7 @@ export async function execAction(page: Page, action: Action): Promise<void> {
       if (action.text === undefined) {
         throw new InvalidInputError("select_option requires `text` (the option label)");
       }
-      const el = loc ? await loc.elementHandle() : center ? await elementAtPoint(page, center) : null;
+      const el = locFound && loc ? await loc.elementHandle() : center ? await elementAtPoint(page, center) : null;
       if (!el) throw new Error(`select_option: no element at ${label ?? "the target"}`);
       try {
         const info = await el.evaluate((node: unknown) => {
@@ -241,7 +266,7 @@ export async function execAction(page: Page, action: Action): Promise<void> {
             `no option labelled "${short(action.text)}"; options: ${options || "(none)"}`,
           );
         }
-        if (loc) await loc.selectOption({ label: action.text });
+        if (locFound && loc) await loc.selectOption({ label: action.text });
         else await el.selectOption({ label: action.text });
       } finally {
         await el.dispose();
@@ -257,7 +282,7 @@ export async function execAction(page: Page, action: Action): Promise<void> {
       else if (dir === "down") dy = amount;
       else if (dir === "left") dx = -amount;
       else if (dir === "right") dx = amount;
-      if (loc) {
+      if (locFound && loc) {
         // Wheel over the target so its own scroll container moves.
         await loc.scrollIntoViewIfNeeded();
         const box = await loc.boundingBox();

@@ -21,6 +21,7 @@
 
 import type { CDPSession, ElementHandle, Frame, Page } from "playwright";
 import { isChallengeFrameUrl } from "./challenge.ts";
+import { rememberClosedShadowTargets, type ClosedShadowTarget } from "./closed-shadow.ts";
 import { SENSITIVE_AUTOCOMPLETE, SOM_ATTRIBUTE, somSelector } from "./som.ts";
 import { sanitizePageText, type ElementLine, type UnindexedFrame } from "../utils/formatter.ts";
 
@@ -73,6 +74,8 @@ export interface AxElementInput {
   readonly href: string;
   readonly disabled: boolean;
   readonly sensitive: boolean;
+  /** In a closed shadow root of the main document (acted on by coordinates). */
+  readonly closedShadow?: boolean;
 }
 
 export interface AxFallbackOptions {
@@ -132,7 +135,7 @@ export function axElementLine(input: AxElementInput): ElementLine {
     selectorFallback: somSelector(input.id),
     ...(input.tag === "a" && input.href !== "" ? { href: input.href } : {}),
     ...(input.disabled ? { disabled: true } : {}),
-    inFrame: true,
+    ...(input.closedShadow ? { closedShadow: true } : { inFrame: true }),
   };
 }
 
@@ -196,17 +199,18 @@ export async function clearCrossOriginMarkers(page: Page): Promise<void> {
   }
 }
 
-// Serialized into the frame: must stay self-contained.
-const PROBE_FUNCTION = `function () {
+// Serialized into the frame: must stay self-contained. The closed-shadow
+// variant reports nodes inside closed roots instead of rejecting them; those
+// are marked but acted on by coordinates (no locator can pierce a closed root).
+function makeProbeFunction(allowClosedShadow: boolean): string {
+  return `function () {
   const el = this;
   if (!el || el.nodeType !== 1 || !el.isConnected) return null;
   const tag = String(el.tagName || "").toLowerCase();
   if (tag === "html" || tag === "body") return null;
   const owner = el.ownerDocument;
   const root = el.getRootNode ? el.getRootNode() : owner;
-  // A closed shadow root cannot be reached by a Playwright CSS locator, so its
-  // marker would not be actionable.
-  if (root && root !== owner && root.host && root.host.shadowRoot === null) return null;
+  ${allowClosedShadow ? "" : "if (root && root !== owner && root.host && root.host.shadowRoot === null) return null;"}
   let style = null;
   try { style = getComputedStyle(el); } catch (error) { return null; }
   if (!style) return null;
@@ -232,14 +236,28 @@ const PROBE_FUNCTION = `function () {
     autocomplete: String(attr("autocomplete")),
     href: String(attr("href")),
     disabled: el.disabled === true || attr("aria-disabled") === "true",
+    closed: !!(root && root !== owner && root.host && root.host.shadowRoot === null),
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
   };
 }`;
+}
+
+const PROBE_FUNCTION = makeProbeFunction(false);
+const PROBE_FUNCTION_CLOSED = makeProbeFunction(true);
 
 const MARK_FUNCTION = `function (id) {
   try {
     this.setAttribute(${JSON.stringify(SOM_ATTRIBUTE)}, String(id));
     return this.getAttribute(${JSON.stringify(SOM_ATTRIBUTE)}) === String(id);
+  } catch (error) {
+    return false;
+  }
+}`;
+
+const UNMARK_FUNCTION = `function () {
+  try {
+    this.removeAttribute(${JSON.stringify(SOM_ATTRIBUTE)});
+    return true;
   } catch (error) {
     return false;
   }
@@ -265,6 +283,7 @@ interface DomProbe {
   readonly autocomplete?: unknown;
   readonly href?: unknown;
   readonly disabled?: unknown;
+  readonly closed?: unknown;
   readonly rect?: { readonly x?: unknown; readonly y?: unknown; readonly width?: unknown; readonly height?: unknown };
 }
 
@@ -660,5 +679,221 @@ export async function indexCrossOriginFrames(
     for (const session of sessions) {
       void session.detach().catch(() => undefined);
     }
+  }
+}
+
+/** True when a CDP DOM tree contains a closed shadow root (bounded walk). */
+function hasClosedShadowRoot(root: unknown): boolean {
+  let budget = 200_000;
+  const visit = (node: unknown): boolean => {
+    if (typeof node !== "object" || node === null || budget-- < 0) return false;
+    const rec = node as Record<string, unknown>;
+    if (rec["shadowRootType"] === "closed") return true;
+    for (const key of ["children", "shadowRoots"] as const) {
+      const list = rec[key];
+      if (Array.isArray(list)) {
+        for (const child of list) {
+          if (visit(child)) return true;
+        }
+      }
+    }
+    return false;
+  };
+  return visit(root);
+}
+
+/**
+ * Controls inside closed shadow roots of the main document. The annotator
+ * cannot reach them and no CSS locator can pierce them (probe-verified), so
+ * they are marked through CDP like cross-origin controls but registered by
+ * viewport center for coordinate actuation (see core/closed-shadow.ts).
+ * Detection is one bounded DOM.getDocument; pages without closed roots cost
+ * that one round trip and nothing else. Any failure registers no targets
+ * and leaves the map unchanged.
+ */
+export async function indexClosedShadowControls(
+  page: Page,
+  opts: AxFallbackOptions,
+): Promise<{ elements: readonly ElementLine[] }> {
+  const done = (
+    elements: ElementLine[] = [],
+    targets: ReadonlyMap<number, ClosedShadowTarget> = new Map(),
+  ): { elements: readonly ElementLine[] } => {
+    rememberClosedShadowTargets(page, targets);
+    return { elements };
+  };
+  if (page.isClosed()) return done();
+  const limit = Math.max(0, opts.maxElements - (opts.firstId - 1));
+  if (limit === 0) return done();
+  const end = Math.min(opts.deadline, Date.now() + AX_BUDGET_MS);
+  const session = await bounded(
+    page.context().newCDPSession(page.mainFrame()).catch(() => null),
+    AX_COMMAND_BOUND_MS,
+  );
+  if (!session) return done();
+  try {
+    await bounded(session.send("DOM.enable").catch(() => null), AX_COMMAND_BOUND_MS);
+    const doc = await bounded(
+      session.send("DOM.getDocument", { depth: -1 }).catch(() => null),
+      Math.min(AX_COMMAND_BOUND_MS, Math.max(1, end - Date.now())),
+    );
+    if (!doc || !hasClosedShadowRoot((doc as { root?: unknown }).root)) return done();
+    const tree = await bounded(
+      session.send("Page.getFrameTree").catch(() => null),
+      AX_COMMAND_BOUND_MS,
+    );
+    const mainFrameId = (tree as unknown as FrameTreeLike | null)?.frameTree?.frame?.id;
+    if (typeof mainFrameId !== "string") return done();
+    const ax = await bounded(
+      session
+        .send("Accessibility.getFullAXTree", { frameId: mainFrameId })
+        .catch(() => null),
+      AX_COMMAND_BOUND_MS,
+    );
+    if (!ax) return done();
+
+    interface PendingClosed {
+      readonly objectId: string;
+      readonly role: string;
+      readonly name: unknown;
+      readonly value: unknown;
+      readonly tag: string;
+      readonly href: string;
+      readonly disabled: boolean;
+      readonly sensitive: boolean;
+      readonly top: number;
+      readonly left: number;
+      readonly cx: number;
+      readonly cy: number;
+      readonly width: number;
+      readonly height: number;
+    }
+    const pending: PendingClosed[] = [];
+    const seenObjects: string[] = [];
+    for (const node of ((ax as { nodes?: AxNodeLike[] }).nodes ?? []).slice(0, AX_MAX_NODES)) {
+      if (Date.now() > end) break;
+      if (!isAxControl(node) || node.backendDOMNodeId === undefined) continue;
+      const resolved = await bounded(
+        session.send("DOM.resolveNode", { backendNodeId: node.backendDOMNodeId }).catch(() => null),
+        AX_COMMAND_BOUND_MS,
+      );
+      const objectId = resolved?.object?.objectId;
+      if (!objectId) continue;
+      seenObjects.push(objectId);
+      const probe = await bounded(
+        session
+          .send("Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: PROBE_FUNCTION_CLOSED,
+            returnByValue: true,
+          })
+          .catch(() => null),
+        AX_COMMAND_BOUND_MS,
+      );
+      const dom = probe?.result?.value as DomProbe | null | undefined;
+      if (!dom || typeof dom.tag !== "string" || dom.closed !== true) continue;
+      const rect = dom.rect;
+      if (
+        !rect ||
+        typeof rect.x !== "number" ||
+        typeof rect.y !== "number" ||
+        typeof rect.width !== "number" ||
+        typeof rect.height !== "number"
+      ) {
+        continue;
+      }
+      const cx = rect.x + rect.width / 2;
+      const cy = rect.y + rect.height / 2;
+      if (
+        opts.viewport !== null &&
+        (cx < 0 || cy < 0 || cx > opts.viewport.width || cy > opts.viewport.height)
+      ) {
+        continue;
+      }
+      const type = typeof dom.type === "string" ? dom.type : "";
+      const autocomplete = typeof dom.autocomplete === "string" ? dom.autocomplete : "";
+      pending.push({
+        objectId,
+        role: typeof node.role?.value === "string" ? node.role.value : "",
+        name: node.name?.value,
+        value: node.value?.value,
+        tag: dom.tag,
+        href: typeof dom.href === "string" ? dom.href : "",
+        disabled: dom.disabled === true,
+        sensitive: isSensitiveField(type, autocomplete),
+        top: cy,
+        left: cx,
+        cx,
+        cy,
+        width: rect.width,
+        height: rect.height,
+      });
+    }
+
+    pending.sort((a, b) => a.top - b.top || a.left - b.left);
+    const chosen = pending.slice(0, limit);
+    const elements: ElementLine[] = [];
+    const targets = new Map<number, ClosedShadowTarget>();
+    const markedObjects = new Set<string>();
+    let id = opts.firstId;
+    for (const control of chosen) {
+      if (Date.now() > end) break;
+      const marked = await bounded(
+        session
+          .send("Runtime.callFunctionOn", {
+            objectId: control.objectId,
+            functionDeclaration: MARK_FUNCTION,
+            arguments: [{ value: id }],
+            returnByValue: true,
+          })
+          .catch(() => null),
+        AX_COMMAND_BOUND_MS,
+      );
+      if (marked?.result?.value !== true) continue;
+      markedObjects.add(control.objectId);
+      const line = axElementLine({
+        id,
+        role: control.role === "generic" ? "" : control.role,
+        tag: control.tag,
+        name: control.name,
+        value: control.value,
+        href: control.href,
+        disabled: control.disabled,
+        sensitive: control.sensitive,
+        closedShadow: true,
+      });
+      elements.push(line);
+      targets.set(id, {
+        x: control.cx,
+        y: control.cy,
+        width: control.width,
+        height: control.height,
+        tag: control.tag,
+        role: line.role,
+        label: line.label,
+        sensitive: control.sensitive,
+      });
+      id += 1;
+    }
+    // Unmark candidates that did not make this map, so a stale marker can
+    // never alias a reused id. Best-effort, bounded by the same deadline.
+    for (const objectId of seenObjects) {
+      if (markedObjects.has(objectId) || Date.now() > end) continue;
+      await bounded(
+        session
+          .send("Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: UNMARK_FUNCTION,
+            returnByValue: true,
+          })
+          .catch(() => null),
+        AX_COMMAND_BOUND_MS,
+      );
+    }
+    return done(elements, targets);
+  } catch {
+    return done();
+  } finally {
+    void session.detach().catch(() => undefined);
   }
 }

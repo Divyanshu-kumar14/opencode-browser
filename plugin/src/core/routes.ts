@@ -291,9 +291,9 @@ export class RouteManager {
     if (patternType !== "substring" && patternType !== "glob") {
       throw invalid("`patternType` must be `substring` or `glob`");
     }
-    this.counter += 1;
-    const id = `route-${this.counter}`;
-    const base = { id, pattern: input.pattern, patternType };
+    // The id is minted only on success (in nextRule), so a rejected add
+    // does not burn a number.
+    const base = { pattern: input.pattern, patternType };
 
     if (input.behavior === "fulfill") {
       const status = input.status ?? 200;
@@ -308,7 +308,7 @@ export class RouteManager {
       if (body.length > MAX_BODY_CHARS) {
         throw invalid(`\`body\` is longer than ${MAX_BODY_CHARS} characters`);
       }
-      return { ...base, behavior: "fulfill", status, contentType, body };
+      return { id: this.nextId(), ...base, behavior: "fulfill", status, contentType, body };
     }
     if (input.behavior === "abort") {
       const errorCode = input.errorCode ?? "failed";
@@ -318,15 +318,20 @@ export class RouteManager {
           `use one of: ${ABORT_ERROR_CODES.join(", ")}`,
         );
       }
-      return { ...base, behavior: "abort", errorCode };
+      return { id: this.nextId(), ...base, behavior: "abort", errorCode };
     }
     if (input.behavior === "delay") {
       const delayMs = input.delayMs ?? 0;
       if (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > MAX_DELAY_MS) {
         throw invalid(`\`delayMs\` must be an integer between 0 and ${MAX_DELAY_MS}`);
       }
-      return { ...base, behavior: "delay", delayMs };
+      return { id: this.nextId(), ...base, behavior: "delay", delayMs };
     }
     throw invalid("`behavior` must be `fulfill`, `abort` or `delay`");
+  }
+
+  private nextId(): string {
+    this.counter += 1;
+    return `route-${this.counter}`;
   }
 }

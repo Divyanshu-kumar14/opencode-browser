@@ -50,8 +50,9 @@ so ids always match the page the agent is looking at.
 - Viewport position and scrollable containers in every map (`Scroll: y=…`, nested panel lines).
 - Element-map diffs (`OPENCODE_BROWSER_ELEMENT_DIFF=1`): a repeated look at a barely changed page
   prints only the lines that changed; unchanged ids stay valid.
-- Controls inside visible cross-origin iframes (embedded sign-in, payment, consent widgets) in the
-  same map, read from the browser's accessibility tree and actable by id
+- Controls inside visible cross-origin iframes (embedded sign-in, payment, consent widgets) and
+  inside closed shadow roots of the main document, in the same map marked `(closed shadow)`, read
+  from the browser's accessibility tree and actable by id
   (`OPENCODE_BROWSER_AX_FALLBACK=0` turns it off).
 - Page text as markdown (`browse_read`) for articles, results and docs, in windows for long pages.
 - Annotated screenshots, optional per call (`screenshot: false`) or globally.
@@ -359,10 +360,11 @@ at the git tag `rust-daemon-archive`.
 - **OpenCode:** V2 plugin API (`@opencode/plugin` 2.x). Ending the HUD on idle relies on the
   experimental `experimental.idle` hook; without it the HUD falls back to its timeout.
 - **Known limits:**
-  - Cross-origin iframes are read through the accessibility tree, so controls with no accessible
-    role (a bare clickable `div` without a role or `tabindex`), closed shadow roots, canvas-only
-    controls and frame text stay out of the map. A frame with no listed controls is an
-    origin-only line; use coordinates or hand the step to the user.
+  - Cross-origin iframes and closed shadow roots are read through the accessibility tree, so
+    controls with no accessible role (a bare clickable `div` without a role or `tabindex`),
+    closed shadow roots *inside iframes*, canvas-only controls and frame text stay out of the
+    map. A frame with no listed controls is an origin-only line; use coordinates or hand the
+    step to the user.
   - The Stop button and parallel subagents are tested against Chromium, but not yet in a live
     OpenCode session.
 

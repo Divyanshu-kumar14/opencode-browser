@@ -603,7 +603,6 @@ describe("Group 5: session lifecycle (unit)", () => {
     const results = await Promise.allSettled([step("a", 30), step("b", 5, true), step("c", 1)]);
     expect(log).toEqual(["start a", "end a", "start b", "end b", "start c", "end c"]);
     expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
-    expect(m.isTurnActive()).toBe(false);
   });
   test("runExclusive serializes one session's turns but lets different sessions run at once", async () => {
     const m = new BrowserSessionManager({ headless: true });
@@ -619,7 +618,6 @@ describe("Group 5: session lifecycle (unit)", () => {
     expect(log.indexOf("start b1")).toBeLessThan(log.indexOf("end a1"));
     expect(log.indexOf("end b1")).toBeLessThan(log.indexOf("end a1"));
     expect(log.indexOf("start a2")).toBeGreaterThan(log.indexOf("end a1"));
-    expect(m.isTurnActive()).toBe(false);
   });
 
   test("1.24 tab-switch notices name the reason: opened vs closed", async () => {

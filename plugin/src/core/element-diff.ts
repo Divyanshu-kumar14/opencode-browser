@@ -28,6 +28,7 @@ function signature(el: ElementLine): string {
     el.role,
     el.disabled ? "1" : "",
     el.inFrame ? "1" : "",
+    el.closedShadow ? "1" : "",
     el.label,
     el.value,
     el.href ?? "",

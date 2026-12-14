@@ -43,6 +43,8 @@ export interface ElementLine {
   readonly disabled?: boolean;
   /** The element lives in a same-origin iframe. */
   readonly inFrame?: boolean;
+  /** The element lives in a closed shadow root in the main document. */
+  readonly closedShadow?: boolean;
   /** Present when the element itself scrolls vertically. */
   readonly scroll?: ScrollMetrics;
 }
@@ -113,7 +115,7 @@ export function formatElementLine(el: ElementLine): string {
   const attrs = el.tag === "a" ? href : value;
   const role = redundantRole(el.tag, el.role) ? "" : ` role="${escapeHtml(el.role)}"`;
   const disabled = el.disabled ? " disabled" : "";
-  const frame = el.inFrame ? " (in frame)" : "";
+  const frame = el.closedShadow ? " (closed shadow)" : el.inFrame ? " (in frame)" : "";
   const scroll = el.scroll ? ` scroll=${formatScrollMetrics(el.scroll)}` : "";
   return `[${el.id}] <${el.tag}${attrs}${role}${disabled}>${label}${frame}${scroll}`;
 }

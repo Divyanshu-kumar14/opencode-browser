@@ -63,13 +63,12 @@ button moves 1,467 px in under 16 ms; hand-off panel is fully opaque at 0 ms; no
 - The settle fast path against the 10 real sites; plan 002's differential check does this.
 - Tab growth over days (plan 003 item 8).
 
-## Decisions needed from you
+## Decisions (resolved)
 
-1. **Settle default.** Should the adaptive settle be on by default (recommended, with
-   `OPENCODE_BROWSER_SETTLE_IDLE_WINDOW_MS=250` as the opt-out), or opt-in?
-2. **Tab clean-up.** Decided: a session's tabs close after 30 minutes without browser use
-   (`OPENCODE_BROWSER_TAB_IDLE_MS`), except tabs handed to the user.
-3. **Leftovers on disk.** `bench/`, `prebuilds/` and the 4.3 GB `daemon/target/` are untracked build
-   output from the removed daemon. Delete them?
-4. **Execution.** Run the plans yourself in this chat (one at a time, with review between), or as a
-   workflow (plan, implement, review loop)?
+1. **Settle default.** Resolved: adaptive settle is on by default (idle window 120 ms;
+   `OPENCODE_BROWSER_SETTLE_IDLE_WINDOW_MS=250` restores the old behaviour).
+2. **Tab clean-up.** Resolved and implemented: a session's tabs close after 30 minutes without
+   browser use (`OPENCODE_BROWSER_TAB_IDLE_MS`), except tabs handed to the user.
+3. **Leftovers on disk.** Resolved: the daemon and `plugin/legacy/` were removed; `bench/` remains
+   as untracked local material in the repo root.
+4. **Execution.** Resolved: plans 001-004 were executed one at a time with review between them.

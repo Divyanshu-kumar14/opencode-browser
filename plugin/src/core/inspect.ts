@@ -10,6 +10,7 @@ import type { Page } from "playwright";
 import { InvalidInputError } from "./errors.ts";
 import { SENSITIVE_AUTOCOMPLETE, SOM_ATTRIBUTE, somSelector } from "./som.ts";
 import { frameContentOffset } from "./ax-fallback.ts";
+import { closedShadowTarget } from "./closed-shadow.ts";
 import { sanitizePageText } from "../utils/formatter.ts";
 
 const DEFAULT_COMPUTED_PROPS = [
@@ -163,6 +164,31 @@ export async function inspectElement(page: Page, input: InspectInput): Promise<I
   // cannot reach; the marker locates the element and its frame.
   if (!info && input.elementId !== undefined) {
     info = await inspectInFrames(page, input.elementId, extra);
+  }
+  // A closed-shadow id has no locator anywhere; what perception registered
+  // (tag, role, label, box, sensitivity) is all that can be reported.
+  if (!info && input.elementId !== undefined) {
+    const shadow = closedShadowTarget(page, input.elementId);
+    if (shadow !== undefined) {
+      const isField = shadow.tag === "input" || shadow.tag === "textarea" || shadow.tag === "select";
+      info = {
+        tag: shadow.tag,
+        role: shadow.role,
+        classes: "",
+        attributes: shadow.sensitive ? { value: "[redacted]" } : { "data-opencode-closed-shadow": "true" },
+        innerText: shadow.sensitive || isField ? "" : shadow.label,
+        bbox: {
+          x: Math.round(shadow.x - shadow.width / 2),
+          y: Math.round(shadow.y - shadow.height / 2),
+          width: Math.round(shadow.width),
+          height: Math.round(shadow.height),
+        },
+        visibility: {},
+        parent: null,
+        childCount: 0,
+        computed: {},
+      };
+    }
   }
 
   const lines: string[] = [];

@@ -20,8 +20,14 @@ import type { Page } from "playwright";
 import type { Telemetry } from "./telemetry.ts";
 import { viewportSizeOf } from "./viewport.ts";
 import { cleanFrame, indexPage } from "./page-agent.ts";
-import { clearCrossOriginMarkers, indexCrossOriginFrames, withoutIndexedFrames } from "./ax-fallback.ts";
-import { somSelector } from "./som.ts";
+import { resolveLocator } from "./action-engine.ts";
+import {
+  clearCrossOriginMarkers,
+  indexClosedShadowControls,
+  indexCrossOriginFrames,
+  withoutIndexedFrames,
+} from "./ax-fallback.ts";
+import { clearClosedShadowTargets } from "./closed-shadow.ts";
 import { ensurePrivateDir } from "./files.ts";
 import type { ElementLine, ScrollState, UnindexedFrame } from "../utils/formatter.ts";
 
@@ -37,6 +43,8 @@ export interface Perception {
   readonly telemetryEvents: readonly { readonly type: string; readonly text: string }[];
   /** Set when perception is incomplete; tells the agent what to do next. */
   readonly notice: string | null;
+  /** True when a crop was requested but the full page was captured instead. */
+  readonly cropFallback?: boolean;
 }
 
 export interface PerceiveOptions {
@@ -196,6 +204,7 @@ async function captureOnce(
 ): Promise<Omit<Perception, "telemetryEvents" | "notice">> {
   const axOn = opts.axFallback !== false;
   if (axOn) await clearCrossOriginMarkers(page);
+  else clearClosedShadowTargets(page);
   const indexed = await indexPage(page);
   const { elements, frames, scroll } = axOn
     ? await mergeAxFallback(page, indexed, opts, timeoutMs)
@@ -215,14 +224,16 @@ async function captureOnce(
   let buffer: Buffer | undefined;
   let size: { width: number; height: number } | null = null;
 
+  let cropFallback = false;
   if (opts.cropElement) {
     const { cropElement } = opts;
     try {
       let locator: ReturnType<Page["locator"]> | null = null;
       if (cropElement.elementId !== undefined) {
-        const sel = somSelector(cropElement.elementId);
-        const main = page.locator(sel);
-        if ((await main.count()) > 0) locator = main;
+        // resolveLocator also searches frames, so ids the AX fallback marked
+        // inside a cross-origin iframe crop correctly, not just main-frame ids.
+        const resolved = await resolveLocator(page, { type: "click", elementId: cropElement.elementId });
+        if (resolved !== null && (await resolved.count().catch(() => 0)) > 0) locator = resolved;
       }
       if (!locator && cropElement.selector) {
         locator = page.locator(cropElement.selector);
@@ -241,6 +252,7 @@ async function captureOnce(
     } catch {
       // Element not found, detached, or actionability check failed — fall through to full-page.
     }
+    if (!buffer) cropFallback = true;
   }
 
   if (!buffer) {
@@ -260,6 +272,7 @@ async function captureOnce(
     screenshotPath,
     width: size?.width ?? null,
     height: size?.height ?? null,
+    ...(cropFallback ? { cropFallback: true } : {}),
   };
 }
 
@@ -271,22 +284,39 @@ async function mergeAxFallback(
   timeoutMs: number,
 ): Promise<Awaited<ReturnType<typeof indexPage>>> {
   const viewport = await viewportSizeOf(page);
+  const budget = opts.maxElements ?? Number.MAX_SAFE_INTEGER;
+  let merged = indexed;
   try {
     const result = await indexCrossOriginFrames(page, {
       firstId: indexed.elements.length + 1,
-      maxElements: opts.maxElements ?? Number.MAX_SAFE_INTEGER,
+      maxElements: budget,
       deadline: Date.now() + Math.max(1, timeoutMs),
       viewport,
     });
-    if (result.elements.length === 0) return indexed;
-    return {
-      elements: [...indexed.elements, ...result.elements],
-      frames: withoutIndexedFrames(indexed.frames, result.frames),
-      ...(indexed.scroll === undefined ? {} : { scroll: indexed.scroll }),
-    };
+    if (result.elements.length > 0) {
+      merged = {
+        elements: [...indexed.elements, ...result.elements],
+        frames: withoutIndexedFrames(indexed.frames, result.frames),
+        ...(indexed.scroll === undefined ? {} : { scroll: indexed.scroll }),
+      };
+    }
   } catch {
-    return indexed;
+    // Keep the DOM map; the closed-shadow pass below still runs.
   }
+  try {
+    const closed = await indexClosedShadowControls(page, {
+      firstId: merged.elements.length + 1,
+      maxElements: budget,
+      deadline: Date.now() + Math.max(1, timeoutMs),
+      viewport,
+    });
+    if (closed.elements.length > 0) {
+      merged = { ...merged, elements: [...merged.elements, ...closed.elements] };
+    }
+  } catch {
+    // Closed-shadow indexing never fails a turn.
+  }
+  return merged;
 }
 
 /** Delta drain: only telemetry generated since the last tool call. */

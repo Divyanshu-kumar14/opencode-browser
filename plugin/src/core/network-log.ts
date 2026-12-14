@@ -10,6 +10,7 @@
 import type { Page } from "playwright";
 import { redactUrl, redactUrlsInText } from "./url-policy.ts";
 import { sanitizePageText } from "../utils/formatter.ts";
+import { networkBodyOf, type ResponseLike } from "./error-body.ts";
 
 export interface RequestEntry {
   readonly method: string;
@@ -20,6 +21,8 @@ export interface RequestEntry {
   pending: boolean;
   durationMs: number | null;
   readonly startedAt: number;
+  /** Redacted response body snippet for status >= 400 (only when includeErrorBodies is set). */
+  bodySnippet?: string;
 }
 
 export interface ConsoleEntry {
@@ -35,6 +38,8 @@ export interface HistoryQuery {
   readonly onlyErrors?: boolean;
   /** Keep the newest N (default all). */
   readonly limit?: number;
+  /** Include bounded, redacted body snippets for failed responses. */
+  readonly includeErrorBodies?: boolean;
 }
 
 const MAX_TEXT = 300;
@@ -43,7 +48,7 @@ interface RequestLike {
   url(): string;
   method(): string;
   resourceType(): string;
-  response(): Promise<{ status(): number } | null>;
+  response(): Promise<ResponseLike | null>;
   failure(): { errorText: string } | null;
 }
 
@@ -86,7 +91,18 @@ export class NetworkLog {
       void req
         .response()
         .then((response) => {
-          entry.status = response?.status() ?? null;
+          if (!response) return;
+          entry.status = response.status();
+          // Capture body snippet for error responses (fire-and-forget).
+          if (entry.status >= 400) {
+            response
+              .body()
+              .then((buf) => networkBodyOf(response))
+              .then((snippet) => {
+                if (snippet !== undefined && snippet !== "") entry.bodySnippet = snippet;
+              })
+              .catch(() => undefined);
+          }
         })
         .catch(() => undefined);
     });

@@ -447,7 +447,7 @@ describe("Group 2: annotator and HUD", () => {
     });
     await new Promise((r) => setTimeout(r, 200));
     const all = text(
-      await env!.session.turn({ kind: "network", show: "both", onlyErrors: false, limit: 30 }),
+      await env!.session.turn({ kind: "network", show: "both", onlyErrors: false, includeErrorBodies: false, limit: 30 }),
     );
     expect(all).toContain("## Requests (newest last)");
     expect(all).toMatch(/- 404 GET http:\/\/127\.0\.0\.1:\d+\/api\/missing \[fetch\] \d+ms/);
@@ -455,7 +455,7 @@ describe("Group 2: annotator and HUD", () => {
     expect(all).toContain("- [log] loading items");
     expect(all).toContain("- [error] items failed to render");
     const errors = text(
-      await env!.session.turn({ kind: "network", show: "console", onlyErrors: true, limit: 30 }),
+      await env!.session.turn({ kind: "network", show: "console", onlyErrors: true, includeErrorBodies: false, limit: 30 }),
     );
     expect(errors).toContain("items failed to render");
     expect(errors).not.toContain("loading items");

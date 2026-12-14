@@ -51,6 +51,7 @@ type TurnVariants =
     readonly show: "requests" | "console" | "both";
     readonly filter?: string;
     readonly onlyErrors: boolean;
+    readonly includeErrorBodies: boolean;
     readonly limit: number;
   }
   | {

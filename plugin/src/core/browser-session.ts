@@ -393,6 +393,7 @@ export class PlaywrightBrowserSession implements BrowserSession {
     const query = {
       ...(request.filter === undefined ? {} : { filter: request.filter }),
       onlyErrors: request.onlyErrors,
+      includeErrorBodies: request.includeErrorBodies,
       limit: request.limit,
     };
     const sections: string[] = [];
@@ -409,7 +410,12 @@ export class PlaywrightBrowserSession implements BrowserSession {
               .map((e) => {
                 const outcome = e.pending ? "pending" : (e.failure ?? String(e.status ?? "?"));
                 const ms = e.durationMs === null ? "" : ` ${e.durationMs}ms`;
-                return `- ${outcome} ${e.method} ${e.url} [${e.type}]${ms}`;
+                let line = `- ${outcome} ${e.method} ${e.url} [${e.type}]${ms}`;
+                if (request.includeErrorBodies && e.bodySnippet) {
+                  const snippet = e.bodySnippet.split("\n").slice(0, 3).join(" ").trim();
+                  if (snippet) line += `\n  Body: ${snippet}`;
+                }
+                return line;
               })
               .join("\n"),
       );

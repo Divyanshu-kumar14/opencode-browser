@@ -18,6 +18,11 @@ export const schema = z
       .optional()
       .default(false)
       .describe("Only failed or HTTP >= 400 requests, and warning/error console lines"),
+    includeErrorBodies: z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Include bounded, redacted response body snippets for failed requests (4xx/5xx)."),
     limit: z
       .number()
       .int()
@@ -47,6 +52,7 @@ export async function execute(
       show: input.show,
       ...(input.filter === undefined ? {} : { filter: input.filter }),
       onlyErrors: input.onlyErrors,
+      includeErrorBodies: input.includeErrorBodies,
       limit: input.limit,
       screenshot: false,
     },

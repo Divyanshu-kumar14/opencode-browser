@@ -245,6 +245,7 @@ Everything is optional; set environment variables before starting OpenCode.
 | `OPENCODE_BROWSER_ELEMENT_DIFF` | `0` | Print only changed element-map lines when the same tab and URL changed in at most half its elements. Unshown ids are unchanged and stay valid. |
 | `OPENCODE_BROWSER_AX_FALLBACK` | `1` | Index controls inside visible cross-origin iframes through the browser's accessibility tree, so embedded widgets are in the map and actable by id. `0` leaves them as origin-only lines. |
 | `OPENCODE_BROWSER_PIXEL_CHANGE` | `1` | Detect visual changes (canvas redraws, SVG updates) that produce zero DOM mutations by comparing before/after screenshots. |
+| `OPENCODE_BROWSER_INCLUDE_ERROR_BODIES` | `0` | Include bounded, redacted response body snippets for failed HTTP requests (4xx/5xx). `1` enables it. |
 | `OPENCODE_BROWSER_MAX_TELEMETRY` | `200` | Most errors kept between calls. |
 
 **Files**

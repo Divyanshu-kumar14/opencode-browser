@@ -278,6 +278,37 @@ describe("a check page that never finishes loading", () => {
     }
   }, 40000);
 
+  test("opening a tab on such a check reports the load timeout and hands it over", async () => {
+    if (!handle) return;
+    const sessionId = newSession();
+    await goto(base + "plain", sessionId);
+    const result = await handle.session.turn(
+      { kind: "tabs", action: "open", url: base + "hangs", screenshot: false },
+      { sessionId },
+    );
+    expect(result.metadata["opened"]).toBeDefined();
+    expect(result.metadata["loadTimedOut"]).toBe(true);
+    expect(result.metadata["challenge"]).toBe("blocked");
+    expect(result.metadata["handedOff"]).toBe(true);
+    expect(text(result)).toContain("Do not click the checkbox, reload, or navigate away");
+  }, 40000);
+
+  test("an opened tab's check also gets at most 5 s more after a load timeout", async () => {
+    if (!handle) return;
+    const own = await startBrowser({ challengeWaitMs: 15000, navigationTimeoutMs: 3000 });
+    try {
+      const started = Date.now();
+      const result = await own.session.turn(
+        { kind: "tabs", action: "open", url: base + "hangs", screenshot: false },
+        { sessionId: "ses_open_short_wait" },
+      );
+      expect(result.metadata["challenge"]).toBe("blocked");
+      expect(Date.now() - started).toBeLessThan(13000); // 3 s load + 5 s wait + settle and perception
+    } finally {
+      await own.close();
+    }
+  }, 40000);
+
   test("a navigation timeout on an ordinary page is still an error, returned when the timeout ends", async () => {
     if (!handle) return;
     const started = Date.now();

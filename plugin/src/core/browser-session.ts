@@ -506,11 +506,21 @@ export class PlaywrightBrowserSession implements BrowserSession {
         // The new tab's site rules must be in place before it loads anything.
         await this.manager.sitesReady();
         if (request.url !== undefined) {
-          await this.withNetwork(opened, async (activity) => {
-            await this.navigateTolerant(opened, "goto", request.url, undefined);
-            await this.settle(opened, activity);
+          // A new tab's load is treated like a navigation: a check page that
+          // never finishes loading is handed over, not waited out twice.
+          let loadTimedOut = false;
+          const settle = await this.withNetwork(opened, async (activity) => {
+            loadTimedOut = await this.navigateTolerant(opened, "goto", request.url, undefined);
+            return this.settle(opened, activity);
           });
-          return this.withChallenge(opened, { metadata: { opened: tabs.idOf(opened) } }, sessionId);
+          return this.withChallenge(
+            opened,
+            {
+              settle,
+              metadata: { opened: tabs.idOf(opened), ...(loadTimedOut ? { loadTimedOut: true } : {}) },
+            },
+            sessionId,
+          );
         }
         return { metadata: { opened: tabs.idOf(opened) } };
       }
